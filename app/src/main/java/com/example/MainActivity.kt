@@ -39,8 +39,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -142,11 +144,14 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by rememberSaveable { mutableStateOf(WorkshopTab.DASHBOARD) }
-    var showAppointmentEditor by remember { mutableStateOf(false) }
-    var editingAppointment by remember { mutableStateOf<AppointmentEntity?>(null) }
-    var showNewRepairDialog by remember { mutableStateOf(false) }
+    var showAppointmentEditor by rememberSaveable { mutableStateOf(false) }
+    var editingAppointmentId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showNewRepairDialog by rememberSaveable { mutableStateOf(false) }
     var selectedRepairOrderId by rememberSaveable { mutableStateOf<Long?>(null) }
 
+    val editingAppointment = remember(uiState.appointments, editingAppointmentId) {
+        uiState.appointments.find { it.id == editingAppointmentId }
+    }
     val selectedRepairOrder = remember(uiState.repairOrders, selectedRepairOrderId) {
         uiState.repairOrders.find { it.id == selectedRepairOrderId }
     }
@@ -243,13 +248,17 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                         }
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        actionIconContentColor = MaterialTheme.colorScheme.secondary
                     )
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
                         WorkshopTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationBarItem(
@@ -268,6 +277,13 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                    selectedTextColor = MaterialTheme.colorScheme.secondary,
+                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 modifier = Modifier.testTag("nav_${tab.route}")
                             )
                         }
@@ -279,7 +295,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                     WorkshopTab.APPOINTMENTS -> {
                         FloatingActionButton(
                             onClick = {
-                                editingAppointment = null
+                                editingAppointmentId = null
                                 showAppointmentEditor = true
                             },
                             containerColor = MaterialTheme.colorScheme.secondary,
@@ -309,7 +325,9 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
                         WorkshopTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
@@ -322,6 +340,13 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                     )
                                 },
                                 label = { Text(tabLabel(tab)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                    selectedTextColor = MaterialTheme.colorScheme.secondary,
+                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
                                 modifier = Modifier.testTag("rail_${tab.route}")
                             )
                         }
@@ -339,7 +364,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 uiState = uiState,
                                 onNavigateTab = { currentTab = it },
                                 onOpenNewAppointment = {
-                                    editingAppointment = null
+                                    editingAppointmentId = null
                                     showAppointmentEditor = true
                                 },
                                 onOpenNewRepair = { showNewRepairDialog = true },
@@ -368,11 +393,11 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 onSearchQueryChange = { viewModel.setAppointmentQuery(it) },
                                 onStatusFilterChange = { viewModel.setAppointmentFilter(it) },
                                 onNewAppointment = {
-                                    editingAppointment = null
+                                    editingAppointmentId = null
                                     showAppointmentEditor = true
                                 },
                                 onEditAppointment = {
-                                    editingAppointment = it
+                                    editingAppointmentId = it.id
                                     showAppointmentEditor = true
                                 },
                                 onUpdateStatus = { appt, status ->
@@ -405,7 +430,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                     viewModel.shareSyncViaQuickShareOrBluetooth(scope)
                                 },
                                 onImportSyncFile = {
-                                    openSyncFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    openSyncFileLauncher.launch(arrayOf("*/*"))
                                 },
                                 onSaveBackupFile = {
                                     createBackupLauncher.launch(WorkshopSyncManager.suggestedBackupFileName())
@@ -438,6 +463,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
 
     if (showNewRepairDialog) {
         CreateRepairOrderDialog(
+            distanceUnit = uiState.settings.distanceUnit,
             onDismiss = { showNewRepairDialog = false },
             onSave = { order ->
                 viewModel.saveRepairOrder(order)
@@ -450,6 +476,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
         RepairOrderDetailSheet(
             order = selectedRepairOrder,
             currency = uiState.settings.currencyLabel,
+            distanceUnit = uiState.settings.distanceUnit,
             nowMillis = uiState.nowMillis,
             vehicleVisitCount = selectedVehicleVisitCount,
             onDismiss = { selectedRepairOrderId = null },

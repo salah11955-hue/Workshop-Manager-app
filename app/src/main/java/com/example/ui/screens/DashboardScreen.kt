@@ -169,7 +169,10 @@ fun DashboardScreen(
                     ) {
                         Button(
                             onClick = onOpenNewRepair,
-                            colors = ButtonDefaults.buttonColors(containerColor = RacingOrange),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RacingOrange,
+                                contentColor = Color.White
+                            ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("hero_new_repair_btn")
                         ) {
@@ -179,6 +182,10 @@ fun DashboardScreen(
                         }
                         FilledTonalButton(
                             onClick = onOpenNewAppointment,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.20f),
+                                contentColor = Color.White
+                            ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("hero_new_appt_btn")
                         ) {
@@ -188,6 +195,10 @@ fun DashboardScreen(
                         }
                         FilledTonalButton(
                             onClick = onQuickShareSync,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.20f),
+                                contentColor = Color.White
+                            ),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("hero_quick_sync_btn")
                         ) {
@@ -540,7 +551,12 @@ private fun DashboardAppointmentCard(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("dash_convert_appt_${appointment.id}")
             ) {
-                Icon(Icons.Rounded.DirectionsCar, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.Rounded.DirectionsCar,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(Modifier.width(4.dp))
                 Text("استلام", style = MaterialTheme.typography.labelMedium)
             }

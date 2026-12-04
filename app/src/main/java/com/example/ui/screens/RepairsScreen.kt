@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,10 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.model.DistanceUnit
 import com.example.model.InvoiceCalculator
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
@@ -116,11 +119,21 @@ fun RepairsScreen(
                 value = uiState.repairSearchQuery,
                 onValueChange = onSearchQueryChange,
                 placeholder = { Text("ابحث برقم الأمر، اللوحة، الشاسيه، الفني...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.cd_search)) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
                 trailingIcon = {
                     if (uiState.repairSearchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cd_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
@@ -380,7 +393,8 @@ private fun RepairOrderCard(
                     ) {
                         Icon(
                             Icons.Rounded.Share,
-                            contentDescription = stringResource(R.string.action_share_customer_status)
+                            contentDescription = stringResource(R.string.action_share_customer_status),
+                            tint = MaterialTheme.colorScheme.secondary
                         )
                     }
                     if (nextStage != null) {
@@ -429,24 +443,29 @@ private fun RepairOrderCard(
 
 @Composable
 fun CreateRepairOrderDialog(
+    distanceUnit: DistanceUnit = DistanceUnit.KM,
     onDismiss: () -> Unit,
     onSave: (RepairOrderEntity) -> Unit
 ) {
-    var customerName by remember { mutableStateOf("") }
-    var customerPhone by remember { mutableStateOf("") }
-    var vehicleMakeModel by remember { mutableStateOf("") }
-    var plateNumber by remember { mutableStateOf("") }
-    var vinNumber by remember { mutableStateOf("") }
-    var mileageText by remember { mutableStateOf("") }
-    var bayNumber by remember { mutableStateOf(WorkshopBays.standardBays.first()) }
-    var technicianName by remember { mutableStateOf("") }
-    var issueSummary by remember { mutableStateOf("") }
-    var laborCost by remember { mutableStateOf("") }
-    var isUrgent by remember { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var customerName by rememberSaveable { mutableStateOf("") }
+    var customerPhone by rememberSaveable { mutableStateOf("") }
+    var vehicleMakeModel by rememberSaveable { mutableStateOf("") }
+    var plateNumber by rememberSaveable { mutableStateOf("") }
+    var vinNumber by rememberSaveable { mutableStateOf("") }
+    var mileageText by rememberSaveable { mutableStateOf("") }
+    var bayNumber by rememberSaveable { mutableStateOf(WorkshopBays.standardBays.first()) }
+    var technicianName by rememberSaveable { mutableStateOf("") }
+    var issueSummary by rememberSaveable { mutableStateOf("") }
+    var laborCost by rememberSaveable { mutableStateOf("") }
+    var isUrgent by rememberSaveable { mutableStateOf(false) }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnClickOutside = false,
+            dismissOnBackPress = true
+        ),
         title = { Text("فتح أمر إصلاح جديد") },
         text = {
             Column(
@@ -507,7 +526,7 @@ fun CreateRepairOrderDialog(
                     OutlinedTextField(
                         value = mileageText,
                         onValueChange = { mileageText = it },
-                        label = { Text("العداد (كم)") },
+                        label = { Text("العداد (${distanceUnit.shortLabel})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -588,7 +607,7 @@ fun CreateRepairOrderDialog(
                         plateNumber = plateNumber.trim(),
                         vinNumber = vinNumber.trim(),
                         mileageKm = km,
-                        nextServiceKm = if (km > 0) km + 10_000 else 0,
+                        nextServiceKm = if (km > 0) km + distanceUnit.defaultServiceInterval else 0,
                         bayNumber = bayNumber,
                         technicianName = technicianName.trim(),
                         stage = RepairStage.INTAKE,

@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.RepairOrderEntity
+import com.example.model.DistanceUnit
 import com.example.ui.BayOccupancyItem
 import com.example.ui.VehicleHistoryGroup
 import com.example.ui.WorkshopUiState
@@ -74,6 +75,7 @@ fun BaysAndHistoryScreen(
     modifier: Modifier = Modifier
 ) {
     val currency = uiState.settings.currencyLabel
+    val distanceUnit = uiState.settings.distanceUnit
     val analytics = uiState.revenueAnalytics
 
     val filteredVehicles = remember(uiState.vehicleHistories, uiState.vehicleSearchQuery) {
@@ -213,11 +215,21 @@ fun BaysAndHistoryScreen(
                 value = uiState.vehicleSearchQuery,
                 onValueChange = onVehicleQueryChange,
                 placeholder = { Text("ابحث برقم اللوحة، الشاسيه (VIN)، الموديل، العميل...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.cd_search)) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
                 trailingIcon = {
                     if (uiState.vehicleSearchQuery.isNotEmpty()) {
                         IconButton(onClick = { onVehicleQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cd_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
@@ -243,6 +255,7 @@ fun BaysAndHistoryScreen(
                 VehicleHistoryCard(
                     group = group,
                     currency = currency,
+                    distanceUnit = distanceUnit,
                     onOpenOrder = onOpenRepairOrder
                 )
             }
@@ -403,6 +416,7 @@ private fun BayCard(
 private fun VehicleHistoryCard(
     group: VehicleHistoryGroup,
     currency: String,
+    distanceUnit: DistanceUnit,
     onOpenOrder: (RepairOrderEntity) -> Unit
 ) {
     Card(
@@ -474,16 +488,21 @@ private fun VehicleHistoryCard(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Icon(
+                                        Icons.Rounded.Speed,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                     Text(
-                                        text = "آخر عداد: ${group.latestMileageKm} كم",
+                                        text = "آخر عداد: ${group.latestMileageKm} ${distanceUnit.shortLabel}",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
                             }
                             if (group.nextServiceKm > 0) {
                                 Text(
-                                    text = "الصيانة القادمة: ${group.nextServiceKm} كم",
+                                    text = "الصيانة القادمة: ${group.nextServiceKm} ${distanceUnit.shortLabel}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.secondary,
                                     fontWeight = FontWeight.Bold
@@ -533,7 +552,12 @@ private fun VehicleHistoryCard(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Icon(
+                                        Icons.Rounded.Build,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
                                     Text(
                                         text = "${order.orderCode} • ${ArabicFormatters.formatShortDate(order.startedAt)}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily)

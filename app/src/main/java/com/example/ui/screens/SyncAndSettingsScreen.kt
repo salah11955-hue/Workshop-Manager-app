@@ -23,10 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
@@ -48,7 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,9 +62,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.SyncLogEntity
 import com.example.model.AppThemeMode
+import com.example.model.DistanceUnit
 import com.example.model.SyncDirection
 import com.example.model.SyncMergeMode
 import com.example.model.SyncScope
@@ -90,21 +94,24 @@ fun SyncAndSettingsScreen(
     onClearSyncLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedScope by remember { mutableStateOf(SyncScope.FULL) }
-    var workshopName by remember(uiState.settings.workshopName) {
+    var selectedScope by rememberSaveable { mutableStateOf(SyncScope.FULL) }
+    var workshopName by rememberSaveable(uiState.settings.workshopName) {
         mutableStateOf(uiState.settings.workshopName)
     }
-    var deviceLabel by remember(uiState.settings.deviceLabel) {
+    var deviceLabel by rememberSaveable(uiState.settings.deviceLabel) {
         mutableStateOf(uiState.settings.deviceLabel)
     }
-    var currencyLabel by remember(uiState.settings.currencyLabel) {
+    var currencyLabel by rememberSaveable(uiState.settings.currencyLabel) {
         mutableStateOf(uiState.settings.currencyLabel)
     }
-    var taxPercentText by remember(uiState.settings.defaultTaxPercent) {
+    var taxPercentText by rememberSaveable(uiState.settings.defaultTaxPercent) {
         mutableStateOf(uiState.settings.defaultTaxPercent.toInt().toString())
     }
-    var themeMode by remember(uiState.settings.themeMode) {
+    var themeMode by rememberSaveable(uiState.settings.themeMode) {
         mutableStateOf(uiState.settings.themeMode)
+    }
+    var distanceUnit by rememberSaveable(uiState.settings.distanceUnit) {
+        mutableStateOf(uiState.settings.distanceUnit)
     }
 
     LazyColumn(
@@ -112,6 +119,97 @@ fun SyncAndSettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Dedicated On-Device Backup & Restore Card (Direct Save to Chosen Location - No Share Sheet)
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Save,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Column {
+                            Text(
+                                text = "النسخ الاحتياطي والاستعادة على الجهاز",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "حفظ النسخة في المجلد الذي تختاره مباشرة دون فتح قائمة المشاركة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onSaveBackupFile,
+                        enabled = !uiState.isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_local_backup_btn")
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("حفظ نسخة احتياطية على الجهاز (اختيار الموقع)")
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onImportSyncFile,
+                            enabled = !uiState.isBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("restore_device_backup_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.FileUpload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("استعادة من الجهاز")
+                        }
+                        OutlinedButton(
+                            onClick = onExportCsvReport,
+                            enabled = !uiState.isBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_csv_report_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.TableChart,
+                                contentDescription = null,
+                                tint = StatusEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("تقرير CSV")
+                        }
+                    }
+                }
+            }
+        }
         // Primary Local Sync Card (Quick Share / Bluetooth + Delta Sync)
         item {
             Card(
@@ -154,7 +252,7 @@ fun SyncAndSettingsScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "مزامنة سريعة أو تفاضلية (Delta) عبر Quick Share والبلوتوث",
+                                    text = "إرسال واستلام بين الأجهزة عبر Quick Share والبلوتوث",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.8f)
                                 )
@@ -233,7 +331,10 @@ fun SyncAndSettingsScreen(
                         Button(
                             onClick = { onShareViaQuickShareOrBluetooth(selectedScope) },
                             enabled = !uiState.isBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = RacingOrange),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RacingOrange,
+                                contentColor = Color.White
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("share_quickshare_bluetooth_btn")
@@ -241,7 +342,7 @@ fun SyncAndSettingsScreen(
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "إرسال (${selectedScope.arabicLabel})",
+                                text = "مشاركة لجهاز آخر (${selectedScope.arabicLabel})",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
@@ -258,52 +359,6 @@ fun SyncAndSettingsScreen(
                             Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.action_import_sync))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Local File Backup & CSV Export
-        item {
-            Card(
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "النسخ الاحتياطي وتصدير التقارير",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onSaveBackupFile,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("save_local_backup_btn")
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("نسخة JSON")
-                        }
-                        OutlinedButton(
-                            onClick = onExportCsvReport,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_csv_report_btn")
-                        ) {
-                            Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("تقرير CSV")
                         }
                     }
                 }
@@ -370,6 +425,34 @@ fun SyncAndSettingsScreen(
                         )
                     }
 
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("وحدة قياس العداد:", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DistanceUnit.entries.forEach { unit ->
+                            FilterChip(
+                                selected = distanceUnit == unit,
+                                onClick = { distanceUnit = unit },
+                                label = { Text(unit.arabicLabel) },
+                                modifier = Modifier.testTag("setting_distance_${unit.name}")
+                            )
+                        }
+                    }
+
                     Text("مظهر التطبيق:", style = MaterialTheme.typography.labelMedium)
                     Row(
                         modifier = Modifier
@@ -398,6 +481,7 @@ fun SyncAndSettingsScreen(
                                         deviceLabel = deviceLabel,
                                         currencyLabel = currencyLabel,
                                         themeMode = themeMode,
+                                        distanceUnit = distanceUnit,
                                         defaultTaxPercent = taxPercentText.toDoubleOrNull() ?: 15.0
                                     )
                                 )
@@ -430,7 +514,12 @@ fun SyncAndSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Text(
                         text = "سجل المزامنة المحلية",
                         style = MaterialTheme.typography.titleMedium
@@ -520,11 +609,18 @@ fun SyncPreviewDialog(
     onDismiss: () -> Unit,
     onConfirm: (SyncMergeMode) -> Unit
 ) {
-    var selectedMode by remember { mutableStateOf(SyncMergeMode.SMART_LATEST_WINS) }
+    var selectedMode by rememberSaveable { mutableStateOf(SyncMergeMode.SMART_LATEST_WINS) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Sync, contentDescription = null) },
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+        icon = {
+            Icon(
+                Icons.Rounded.Sync,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary
+            )
+        },
         title = { Text(stringResource(R.string.sync_preview_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

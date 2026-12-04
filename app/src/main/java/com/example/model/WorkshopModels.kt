@@ -72,6 +72,11 @@ enum class AppThemeMode(val arabicLabel: String) {
     DARK("داكن")
 }
 
+enum class DistanceUnit(val shortLabel: String, val arabicLabel: String, val defaultServiceInterval: Int) {
+    KM("كم", "كيلومتر (كم)", 10_000),
+    MILES("ميل", "ميل (mi)", 6_000)
+}
+
 @JsonClass(generateAdapter = true)
 data class RepairTaskItem(
     val id: String,
@@ -148,6 +153,7 @@ data class WorkshopSettings(
     val deviceLabel: String = "جهاز الاستقبال",
     val currencyLabel: String = "ر.س",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val distanceUnit: DistanceUnit = DistanceUnit.KM,
     val defaultTaxPercent: Double = 15.0,
     val lastSyncTimestamp: Long = 0L
 )

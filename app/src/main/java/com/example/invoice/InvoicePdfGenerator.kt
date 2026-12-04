@@ -3,25 +3,30 @@ package com.example.invoice
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.model.DistanceUnit
 import com.example.model.InvoiceCalculator
 import com.example.util.ArabicFormatters
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.sqrt
 
 object InvoicePdfGenerator {
 
@@ -33,7 +38,8 @@ object InvoicePdfGenerator {
         context: Context,
         order: RepairOrderEntity,
         workshopName: String,
-        currency: String
+        currency: String,
+        distanceUnit: DistanceUnit = DistanceUnit.KM
     ): Result<Uri> = runCatching {
         val cairoTypeface = runCatching {
             ResourcesCompat.getFont(context, R.font.cairo)
@@ -48,224 +54,335 @@ object InvoicePdfGenerator {
             paidAmount = order.paidAmount
         )
 
+        val rawLogoBitmap = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_mark_1796343012963)
+        }.getOrNull()
+
         val document = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
-        val page = document.startPage(pageInfo)
-        val canvas = page.canvas
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
+            val page = document.startPage(pageInfo)
+            val canvas = page.canvas
 
-        val navyPaint = Paint().apply { color = Color.parseColor("#11273C") }
-        val orangePaint = Paint().apply { color = Color.parseColor("#E85D04") }
-        val cardBgPaint = Paint().apply { color = Color.parseColor("#F4F6F9") }
-        val linePaint = Paint().apply {
-            color = Color.parseColor("#CBD5E1")
-            strokeWidth = 1f
-        }
+            val rightEdge = PAGE_WIDTH - MARGIN
+            val leftEdge = MARGIN
+            val fullWidth = rightEdge - leftEdge
 
-        val headerTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 19f
-            typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
-        }
-        val headerSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
-            textSize = 11f
-            typeface = cairoTypeface
-        }
-        val sectionTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#11273C")
-            textSize = 13f
-            typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
-        }
-        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#1E293B")
-            textSize = 11.5f
-            typeface = cairoTypeface
-        }
-        val boldBodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0F172A")
-            textSize = 12f
-            typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
-        }
-        val totalAccentPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E85D04")
-            textSize = 14f
-            typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
-        }
+            val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#11273C") }
+            val orangePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E85D04") }
+            val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 244, 246, 249) }
+            val tableHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 226, 232, 240) }
+            val altRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 248, 250, 252) }
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#CBD5E1")
+                strokeWidth = 1f
+            }
 
-        // Top Header Band
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 96f, navyPaint)
-        canvas.drawRect(0f, 96f, PAGE_WIDTH.toFloat(), 102f, orangePaint)
+            val headerTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 19f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.RIGHT
+            }
+            val headerSubPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E2E8F0")
+                textSize = 10.5f
+                typeface = cairoTypeface
+                textAlign = Paint.Align.RIGHT
+            }
+            val sectionTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#11273C")
+                textSize = 13f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.RIGHT
+            }
+            val bodyRightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#1E293B")
+                textSize = 11.2f
+                typeface = cairoTypeface
+                textAlign = Paint.Align.RIGHT
+            }
+            val boldRightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F172A")
+                textSize = 11.5f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.RIGHT
+            }
+            val valueLeftPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F172A")
+                textSize = 11.2f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.LEFT
+            }
+            val totalLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E85D04")
+                textSize = 14f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.RIGHT
+            }
+            val totalValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E85D04")
+                textSize = 14f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.LEFT
+            }
+            val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#64748B")
+                textSize = 10f
+                typeface = cairoTypeface
+                textAlign = Paint.Align.RIGHT
+            }
 
-        var y = 22f
-        val contentWidth = (PAGE_WIDTH - MARGIN * 2).toInt()
-        drawRtlText(canvas, workshopName, MARGIN, y, contentWidth, headerTitlePaint)
-        y += 28f
-        drawRtlText(
-            canvas,
-            "فاتورة وتقرير صيانة معتمد • رقم الأمر: ${order.orderCode} • التاريخ: ${ArabicFormatters.formatDateTime(System.currentTimeMillis())}",
-            MARGIN,
-            y,
-            contentWidth,
-            headerSubPaint
-        )
-
-        y = 122f
-
-        // Customer & Vehicle Card
-        canvas.drawRoundRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 114f, 10f, 10f, cardBgPaint)
-        var cardY = y + 12f
-        drawRtlText(canvas, "بيانات العميل والمركبة", MARGIN + 12f, cardY, contentWidth - 24, sectionTitlePaint)
-        cardY += 22f
-        drawRtlText(
-            canvas,
-            "العميل: ${order.customerName}    |    الجوال: ${order.customerPhone.ifBlank { "—" }}",
-            MARGIN + 12f,
-            cardY,
-            contentWidth - 24,
-            bodyPaint
-        )
-        cardY += 20f
-        drawRtlText(
-            canvas,
-            "المركبة: ${order.vehicleMakeModel}    |    اللوحة: ${order.plateNumber.ifBlank { "—" }}",
-            MARGIN + 12f,
-            cardY,
-            contentWidth - 24,
-            bodyPaint
-        )
-        cardY += 20f
-        val mileageText = if (order.mileageKm > 0) "${order.mileageKm} كم" else "—"
-        val nextMileageText = if (order.nextServiceKm > 0) "${order.nextServiceKm} كم" else "—"
-        drawRtlText(
-            canvas,
-            "رقم الشاسيه: ${order.vinNumber.ifBlank { "—" }}  |  العداد: $mileageText  |  الصيانة القادمة: $nextMileageText",
-            MARGIN + 12f,
-            cardY,
-            contentWidth - 24,
-            bodyPaint
-        )
-
-        y += 130f
-
-        // Work summary
-        drawRtlText(canvas, "وصف العطل والأعمال المنفذة", MARGIN, y, contentWidth, sectionTitlePaint)
-        y += 20f
-        y += drawRtlText(canvas, order.issueSummary, MARGIN, y, contentWidth, bodyPaint) + 8f
-        if (order.mechanicNotes.isNotBlank()) {
-            y += drawRtlText(canvas, "تقرير الفني: ${order.mechanicNotes}", MARGIN, y, contentWidth, bodyPaint) + 8f
-        }
-        drawRtlText(
-            canvas,
-            "المرحلة: ${order.stage.arabicLabel}  •  الضمان: ${order.warrantyDays} يوم",
-            MARGIN,
-            y,
-            contentWidth,
-            boldBodyPaint
-        )
-        y += 26f
-        canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
-        y += 14f
-
-        // Itemized Parts & Labor
-        drawRtlText(canvas, "تفاصيل القطع والمصنعية", MARGIN, y, contentWidth, sectionTitlePaint)
-        y += 24f
-
-        if (tasks.isEmpty()) {
-            drawRtlText(canvas, "• لم تُضف قطع غيار منفصلة", MARGIN, y, contentWidth, bodyPaint)
-            y += 20f
-        } else {
-            tasks.take(14).forEach { item ->
-                if (y < PAGE_HEIGHT - 220f) {
-                    val statusTag = if (item.isDone) "✓" else "•"
-                    drawRtlText(
-                        canvas,
-                        "$statusTag ${item.title} — ${ArabicFormatters.formatCurrency(item.cost, currency)}",
-                        MARGIN,
-                        y,
-                        contentWidth,
-                        bodyPaint
-                    )
-                    y += 19f
+            // 1. Subtle centered workshop logo watermark behind all content
+            rawLogoBitmap?.let { logo ->
+                createSubtleWatermarkBitmap(logo, targetSize = 280)?.let { watermark ->
+                    val wmLeft = (PAGE_WIDTH - watermark.width) / 2f
+                    val wmTop = (PAGE_HEIGHT - watermark.height) / 2f + 25f
+                    canvas.drawBitmap(watermark, wmLeft, wmTop, null)
+                    watermark.recycle()
                 }
             }
+
+            // 2. Top Header Band with right-aligned workshop logo and RTL title
+            canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 98f, navyPaint)
+            canvas.drawRect(0f, 98f, PAGE_WIDTH.toFloat(), 103f, orangePaint)
+
+            var textRightEdge = rightEdge
+            if (rawLogoBitmap != null) {
+                val logoSize = 56f
+                val logoLeft = rightEdge - logoSize
+                val logoTop = 21f
+                drawCircularLogo(canvas, rawLogoBitmap, logoLeft, logoTop, logoSize)
+                textRightEdge = logoLeft - 14f
+                rawLogoBitmap.recycle()
+            }
+
+            canvas.drawText(rtl(workshopName), textRightEdge, 44f, headerTitlePaint)
+            val dateText = ArabicFormatters.formatDateTime(System.currentTimeMillis())
+            canvas.drawText(
+                rtl("فاتورة وتقرير صيانة • رقم الأمر: ${order.orderCode} • $dateText"),
+                textRightEdge,
+                68f,
+                headerSubPaint
+            )
+
+            var y = 120f
+
+            // 3. Customer & Vehicle Card (Right-aligned RTL)
+            val cardTop = y
+            val cardHeight = 114f
+            canvas.drawRoundRect(leftEdge, cardTop, rightEdge, cardTop + cardHeight, 10f, 10f, cardBgPaint)
+            val cardRight = rightEdge - 14f
+            val cardLeft = leftEdge + 14f
+
+            var cardY = cardTop + 22f
+            canvas.drawText(rtl("بيانات العميل والمركبة"), cardRight, cardY, sectionTitlePaint)
+            cardY += 22f
+            canvas.drawText(
+                rtl("العميل: ${order.customerName}"),
+                cardRight,
+                cardY,
+                bodyRightPaint
+            )
+            canvas.drawText(
+                rtl("الجوال: ${order.customerPhone.ifBlank { "—" }}"),
+                cardLeft,
+                cardY,
+                valueLeftPaint.apply { textSize = 10.8f }
+            )
+            cardY += 20f
+            canvas.drawText(
+                rtl("المركبة: ${order.vehicleMakeModel}"),
+                cardRight,
+                cardY,
+                bodyRightPaint
+            )
+            canvas.drawText(
+                rtl("اللوحة: ${order.plateNumber.ifBlank { "—" }}"),
+                cardLeft,
+                cardY,
+                valueLeftPaint
+            )
+            cardY += 20f
+            val mileageText = if (order.mileageKm > 0) "${order.mileageKm} ${distanceUnit.shortLabel}" else "—"
+            val nextMileageText = if (order.nextServiceKm > 0) "${order.nextServiceKm} ${distanceUnit.shortLabel}" else "—"
+            canvas.drawText(
+                rtl("العداد: $mileageText  |  الصيانة القادمة: $nextMileageText"),
+                cardRight,
+                cardY,
+                bodyRightPaint
+            )
+            if (order.vinNumber.isNotBlank()) {
+                canvas.drawText("VIN: ${order.vinNumber}", cardLeft, cardY, valueLeftPaint)
+            }
+            valueLeftPaint.textSize = 11.2f
+
+            y = cardTop + cardHeight + 18f
+
+            // 4. Work summary (strictly right-aligned)
+            canvas.drawText(rtl("وصف العطل والأعمال المنفذة"), rightEdge, y, sectionTitlePaint)
+            y += 18f
+            y = drawWrappedRightText(canvas, rtl(order.issueSummary), rightEdge, y, fullWidth, bodyRightPaint) + 4f
+            if (order.mechanicNotes.isNotBlank()) {
+                y = drawWrappedRightText(
+                    canvas,
+                    rtl("تقرير الفني: ${order.mechanicNotes}"),
+                    rightEdge,
+                    y,
+                    fullWidth,
+                    bodyRightPaint
+                ) + 4f
+            }
+            canvas.drawText(
+                rtl("المرحلة الحالية: ${order.stage.arabicLabel}  •  فترة الضمان: ${order.warrantyDays} يوم"),
+                rightEdge,
+                y + 8f,
+                boldRightPaint
+            )
+            y += 22f
+            canvas.drawLine(leftEdge, y, rightEdge, y, linePaint)
+            y += 18f
+
+            // 5. Itemized Parts & Labor Table (Label on Right, Price on Left)
+            canvas.drawText(rtl("تفاصيل القطع والمصنعية"), rightEdge, y, sectionTitlePaint)
+            y += 10f
+
+            canvas.drawRoundRect(leftEdge, y, rightEdge, y + 24f, 6f, 6f, tableHeaderPaint)
+            canvas.drawText(rtl("البند / قطعة الغيار"), rightEdge - 10f, y + 16f, boldRightPaint)
+            canvas.drawText(rtl("المبلغ ($currency)"), leftEdge + 10f, y + 16f, valueLeftPaint)
+            y += 26f
+
+            if (tasks.isEmpty()) {
+                canvas.drawText(rtl("• لا توجد قطع غيار مضافة"), rightEdge - 10f, y + 15f, bodyRightPaint)
+                y += 22f
+            } else {
+                tasks.take(12).forEachIndexed { index, item ->
+                    if (y < PAGE_HEIGHT - 235f) {
+                        if (index % 2 == 1) {
+                            canvas.drawRect(leftEdge, y, rightEdge, y + 20f, altRowPaint)
+                        }
+                        val statusTag = if (item.isDone) "✓" else "•"
+                        canvas.drawText(
+                            rtl("$statusTag ${item.title}"),
+                            rightEdge - 10f,
+                            y + 14f,
+                            bodyRightPaint
+                        )
+                        canvas.drawText(
+                            ArabicFormatters.formatCurrency(item.cost, currency),
+                            leftEdge + 10f,
+                            y + 14f,
+                            valueLeftPaint
+                        )
+                        y += 20f
+                    }
+                }
+            }
+
+            // Labor row
+            canvas.drawRect(leftEdge, y, rightEdge, y + 22f, altRowPaint)
+            canvas.drawText(rtl("• أجور اليد والمصنعية"), rightEdge - 10f, y + 15f, boldRightPaint)
+            canvas.drawText(
+                ArabicFormatters.formatCurrency(totals.laborCost, currency),
+                leftEdge + 10f,
+                y + 15f,
+                valueLeftPaint
+            )
+            y += 30f
+
+            // 6. Totals Summary Box (Right labels, Left totals)
+            val boxTop = y
+            val boxHeight = 148f
+            canvas.drawRoundRect(leftEdge, boxTop, rightEdge, boxTop + boxHeight, 10f, 10f, cardBgPaint)
+            val boxRight = rightEdge - 14f
+            val boxLeft = leftEdge + 14f
+            var sumY = boxTop + 22f
+
+            canvas.drawText(rtl("المجموع قبل الخصم"), boxRight, sumY, bodyRightPaint)
+            canvas.drawText(
+                ArabicFormatters.formatCurrency(totals.subtotalBeforeDiscount, currency),
+                boxLeft,
+                sumY,
+                valueLeftPaint
+            )
+            sumY += 20f
+
+            canvas.drawText(rtl("الخصم"), boxRight, sumY, bodyRightPaint)
+            canvas.drawText(
+                "- ${ArabicFormatters.formatCurrency(totals.discountAmount, currency)}",
+                boxLeft,
+                sumY,
+                valueLeftPaint
+            )
+            sumY += 20f
+
+            canvas.drawText(rtl("الضريبة (${totals.taxRatePercent.toInt()}%)"), boxRight, sumY, bodyRightPaint)
+            canvas.drawText(
+                ArabicFormatters.formatCurrency(totals.taxAmount, currency),
+                boxLeft,
+                sumY,
+                valueLeftPaint
+            )
+            sumY += 10f
+            canvas.drawLine(boxLeft, sumY, boxRight, sumY, linePaint)
+            sumY += 20f
+
+            canvas.drawText(rtl("الإجمالي النهائي"), boxRight, sumY, totalLabelPaint)
+            canvas.drawText(
+                ArabicFormatters.formatCurrency(totals.grandTotal, currency),
+                boxLeft,
+                sumY,
+                totalValuePaint
+            )
+            sumY += 24f
+
+            canvas.drawText(
+                rtl("المدفوع  (${totals.computedPaymentStatus.arabicLabel})"),
+                boxRight,
+                sumY,
+                boldRightPaint
+            )
+            canvas.drawText(
+                ArabicFormatters.formatCurrency(totals.paidAmount, currency),
+                boxLeft,
+                sumY,
+                valueLeftPaint
+            )
+            sumY += 20f
+
+            canvas.drawText(rtl("المبلغ المتبقي"), boxRight, sumY, boldRightPaint)
+            canvas.drawText(
+                ArabicFormatters.formatCurrency(totals.remainingAmount, currency),
+                boxLeft,
+                sumY,
+                valueLeftPaint
+            )
+
+            // 7. Right-aligned footer
+            canvas.drawText(
+                rtl("شكراً لتعاملكم مع $workshopName — يرجى الاحتفاظ بهذه الفاتورة للمتابعة والضمان."),
+                rightEdge,
+                PAGE_HEIGHT - 26f,
+                footerPaint
+            )
+
+            document.finishPage(page)
+
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeCode = order.orderCode.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val outFile = File(exportDir, "invoice_$safeCode.pdf")
+            FileOutputStream(outFile).use { fos ->
+                document.writeTo(fos)
+            }
+
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+        } finally {
+            runCatching { document.close() }
         }
-
-        drawRtlText(
-            canvas,
-            "• أجور اليد والمصنعية — ${ArabicFormatters.formatCurrency(totals.laborCost, currency)}",
-            MARGIN,
-            y,
-            contentWidth,
-            bodyPaint
-        )
-        y += 24f
-        canvas.drawLine(MARGIN, y, PAGE_WIDTH - MARGIN, y, linePaint)
-        y += 14f
-
-        // Totals Summary Box
-        val boxTop = y
-        canvas.drawRoundRect(MARGIN, boxTop, PAGE_WIDTH - MARGIN, boxTop + 148f, 10f, 10f, cardBgPaint)
-        var sumY = boxTop + 12f
-        drawRtlText(
-            canvas,
-            "المجموع قبل الخصم: ${ArabicFormatters.formatCurrency(totals.subtotalBeforeDiscount, currency)}",
-            MARGIN + 12f,
-            sumY,
-            contentWidth - 24,
-            bodyPaint
-        )
-        sumY += 20f
-        drawRtlText(
-            canvas,
-            "الخصم: ${ArabicFormatters.formatCurrency(totals.discountAmount, currency)}   |   الضريبة (${totals.taxRatePercent.toInt()}%): ${ArabicFormatters.formatCurrency(totals.taxAmount, currency)}",
-            MARGIN + 12f,
-            sumY,
-            contentWidth - 24,
-            bodyPaint
-        )
-        sumY += 24f
-        drawRtlText(
-            canvas,
-            "الإجمالي النهائي: ${ArabicFormatters.formatCurrency(totals.grandTotal, currency)}",
-            MARGIN + 12f,
-            sumY,
-            contentWidth - 24,
-            totalAccentPaint
-        )
-        sumY += 26f
-        drawRtlText(
-            canvas,
-            "المدفوع: ${ArabicFormatters.formatCurrency(totals.paidAmount, currency)}   |   المتبقي: ${ArabicFormatters.formatCurrency(totals.remainingAmount, currency)}",
-            MARGIN + 12f,
-            sumY,
-            contentWidth - 24,
-            boldBodyPaint
-        )
-        sumY += 22f
-        drawRtlText(
-            canvas,
-            "حالة السداد: ${totals.computedPaymentStatus.arabicLabel}",
-            MARGIN + 12f,
-            sumY,
-            contentWidth - 24,
-            boldBodyPaint
-        )
-
-        document.finishPage(page)
-
-        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val safeCode = order.orderCode.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val outFile = File(exportDir, "invoice_$safeCode.pdf")
-        FileOutputStream(outFile).use { fos ->
-            document.writeTo(fos)
-        }
-        document.close()
-
-        FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            outFile
-        )
     }
 
     fun buildSharePdfIntent(
@@ -285,24 +402,114 @@ object InvoicePdfGenerator {
         return Intent.createChooser(sendIntent, "مشاركة أو طباعة الفاتورة PDF")
     }
 
-    private fun drawRtlText(
+    private fun rtl(text: String): String = "\u200F$text"
+
+    private fun drawWrappedRightText(
         canvas: Canvas,
         text: String,
-        x: Float,
-        y: Float,
-        width: Int,
+        rightX: Float,
+        startY: Float,
+        maxWidth: Float,
         paint: TextPaint
     ): Float {
-        val layout = StaticLayout.Builder
-            .obtain(text, 0, text.length, paint, width.coerceAtLeast(10))
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setTextDirection(TextDirectionHeuristics.RTL)
-            .setLineSpacing(0f, 1.15f)
-            .build()
-        canvas.save()
-        canvas.translate(x, y)
-        layout.draw(canvas)
-        canvas.restore()
-        return layout.height.toFloat()
+        var y = startY
+        val lineHeight = paint.fontSpacing.coerceAtLeast(15f)
+        val paragraphs = text.split('\n')
+        for (paragraph in paragraphs) {
+            var remaining = paragraph.trim()
+            if (remaining.isEmpty()) {
+                y += lineHeight * 0.6f
+                continue
+            }
+            while (remaining.isNotEmpty()) {
+                val count = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+                var splitAt = count
+                if (count < remaining.length) {
+                    val lastSpace = remaining.lastIndexOf(' ', count - 1)
+                    if (lastSpace > count / 3) {
+                        splitAt = lastSpace
+                    }
+                }
+                val line = remaining.substring(0, splitAt).trim()
+                canvas.drawText(rtl(line), rightX, y, paint)
+                y += lineHeight
+                remaining = remaining.substring(splitAt).trim()
+            }
+        }
+        return y
     }
+
+    private fun drawCircularLogo(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        left: Float,
+        top: Float,
+        size: Float
+    ) {
+        canvas.save()
+        val rect = RectF(left, top, left + size, top + size)
+        val clipPath = Path().apply {
+            addOval(rect, Path.Direction.CW)
+        }
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(bitmap, null, rect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        canvas.restore()
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#E85D04")
+            strokeWidth = 1.6f
+        }
+        canvas.drawOval(rect, borderPaint)
+    }
+
+    /**
+     * Converts the solid-navy workshop emblem JPG into a subtle monochrome watermark
+     * with transparent background and ~6-8% emblem opacity so it never obscures text.
+     */
+    internal fun createSubtleWatermarkBitmap(source: Bitmap, targetSize: Int): Bitmap? = runCatching {
+        if (source.width <= 0 || source.height <= 0) return null
+        val argbSource = if (source.config == Bitmap.Config.ARGB_8888) {
+            source
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+        }
+        val scaled = Bitmap.createScaledBitmap(argbSource, targetSize, targetSize, true)
+        val width = scaled.width
+        val height = scaled.height
+        val pixels = IntArray(width * height)
+        scaled.getPixels(pixels, 0, width, 0, 0, width, height)
+        if (scaled !== argbSource) scaled.recycle()
+        if (argbSource !== source) argbSource.recycle()
+
+        val cx = width / 2f
+        val cy = height / 2f
+        val maxRadius = (width.coerceAtMost(height) / 2f) - 2f
+
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val idx = y * width + x
+                val dx = x - cx
+                val dy = y - cy
+                val distFromCenter = sqrt(dx * dx + dy * dy)
+                if (distFromCenter > maxRadius) {
+                    pixels[idx] = Color.TRANSPARENT
+                    continue
+                }
+                val c = pixels[idx]
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                val diff = max(abs(r - 17), max(abs(g - 39), abs(b - 60)))
+                pixels[idx] = if (diff < 24) {
+                    Color.TRANSPARENT
+                } else {
+                    val alpha = ((diff / 255f) * 20f).toInt().coerceIn(7, 20)
+                    Color.argb(alpha, 17, 39, 60)
+                }
+            }
+        }
+
+        Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }.getOrNull()
 }

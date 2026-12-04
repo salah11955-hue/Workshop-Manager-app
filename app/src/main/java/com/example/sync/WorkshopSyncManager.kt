@@ -7,8 +7,10 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.model.DistanceUnit
 import com.example.model.InvoiceCalculator
 import java.io.File
+import java.nio.charset.Charset
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,7 +58,8 @@ object WorkshopSyncManager {
     fun buildCustomerStatusShareIntent(
         order: RepairOrderEntity,
         workshopName: String,
-        currency: String
+        currency: String,
+        distanceUnit: DistanceUnit = DistanceUnit.KM
     ): Intent {
         val tasks = TaskItemsCodec.decode(order.partsJson)
         val totals = InvoiceCalculator.calculate(
@@ -76,6 +79,9 @@ object WorkshopSyncManager {
             if (order.technicianName.isNotBlank()) {
                 appendLine("الفني المسؤول: ${order.technicianName} (${order.bayNumber})")
             }
+            if (order.mileageKm > 0) {
+                appendLine("قراءة العداد: ${order.mileageKm} ${distanceUnit.shortLabel}")
+            }
             if (tasks.isNotEmpty()) {
                 appendLine("الأعمال المنجزة: $doneCount من ${tasks.size}")
             }
@@ -89,7 +95,7 @@ object WorkshopSyncManager {
                 }
             }
             if (order.nextServiceKm > 0) {
-                appendLine("تنبيه الصيانة القادمة عند: ${order.nextServiceKm} كم")
+                appendLine("تنبيه الصيانة القادمة عند: ${order.nextServiceKm} ${distanceUnit.shortLabel}")
             }
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -101,20 +107,60 @@ object WorkshopSyncManager {
 
     fun readSyncBundleFromUri(context: Context, uri: Uri): Result<WorkshopSyncBundle> {
         return runCatching {
-            val rawText = context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader(Charsets.UTF_8).readText()
+            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.readBytes()
             } ?: throw IllegalStateException("تعذر فتح الملف المحدد")
+
+            if (bytes.isEmpty()) {
+                throw IllegalArgumentException("الملف المحدد فارغ")
+            }
+
+            val rawText = decodeTextBytes(bytes)
             SyncBundleCodec.decode(rawText).getOrThrow()
         }
     }
 
+    private fun decodeTextBytes(bytes: ByteArray): String {
+        val charset: Charset
+        val offset: Int
+        when {
+            bytes.size >= 3 &&
+                bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte() -> {
+                charset = Charsets.UTF_8
+                offset = 3
+            }
+            bytes.size >= 2 &&
+                bytes[0] == 0xFE.toByte() &&
+                bytes[1] == 0xFF.toByte() -> {
+                charset = Charsets.UTF_16BE
+                offset = 2
+            }
+            bytes.size >= 2 &&
+                bytes[0] == 0xFF.toByte() &&
+                bytes[1] == 0xFE.toByte() -> {
+                charset = Charsets.UTF_16LE
+                offset = 2
+            }
+            else -> {
+                charset = Charsets.UTF_8
+                offset = 0
+            }
+        }
+        return String(bytes, offset, bytes.size - offset, charset)
+    }
+
     fun writeTextToUri(context: Context, uri: Uri, content: String): Result<Unit> {
         return runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+            val stream = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                ?: context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("تعذر الكتابة في المسار المحدد")
+            stream.use { out ->
+                out.bufferedWriter(Charsets.UTF_8).use { writer ->
                     writer.write(content)
                 }
-            } ?: throw IllegalStateException("تعذر الكتابة في المسار المحدد")
+            }
         }
     }
 

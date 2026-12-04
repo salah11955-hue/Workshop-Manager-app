@@ -5,6 +5,7 @@ import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.model.AppointmentStatus
+import com.example.model.DistanceUnit
 import com.example.model.InspectionPhotoItem
 import com.example.model.InvoiceCalculator
 import com.example.model.PaymentStatus
@@ -89,6 +90,57 @@ class WorkshopSyncTest {
         assertEquals(1, preview.updatedRepairOrders)
         assertEquals(1, preview.skippedOlderOrSame)
         assertEquals(3, preview.totalChangesInSmartMode)
+    }
+
+    @Test
+    fun syncBundle_decodesWithBomNullsAndMissingOptionalFields() {
+        val noisyJson = "\uFEFF  \n" + """
+            {
+              "workshopName": "ورشة أخرى",
+              "appointments": [
+                {
+                  "syncUuid": "a-bom-1",
+                  "customerName": "أحمد",
+                  "customerPhone": null,
+                  "vehicleMakeModel": "فورد توروس",
+                  "plateNumber": null
+                }
+              ],
+              "repairOrders": [
+                {
+                  "syncUuid": "o-bom-1",
+                  "customerName": "سعيد",
+                  "vehicleMakeModel": "هونداي أزيرا",
+                  "mechanicNotes": null,
+                  "vinNumber": null,
+                  "mileageKm": 55000.0
+                }
+              ]
+            }
+        """.trimIndent() + "\u0000  "
+
+        val decoded = SyncBundleCodec.decode(noisyJson).getOrThrow()
+        assertEquals("ورشة أخرى", decoded.workshopName)
+        assertEquals(1, decoded.appointments.size)
+        assertEquals("أحمد", decoded.appointments.first().customerName)
+        assertEquals("", decoded.appointments.first().customerPhone)
+        assertEquals(1, decoded.repairOrders.size)
+        assertEquals(55000, decoded.repairOrders.first().mileageKm)
+        assertEquals("", decoded.repairOrders.first().mechanicNotes)
+    }
+
+    @Test
+    fun syncBundle_rejectsUnrelatedJson() {
+        val result = SyncBundleCodec.decode("""{"hello": "world"}""")
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun distanceUnit_providesCorrectLabelsAndIntervals() {
+        assertEquals("كم", DistanceUnit.KM.shortLabel)
+        assertEquals(10_000, DistanceUnit.KM.defaultServiceInterval)
+        assertEquals("ميل", DistanceUnit.MILES.shortLabel)
+        assertEquals(6_000, DistanceUnit.MILES.defaultServiceInterval)
     }
 
     @Test

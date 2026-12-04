@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
+import com.example.model.DistanceUnit
 import com.example.model.WorkshopSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,17 +22,20 @@ class WorkshopPreferences(private val context: Context) {
         val DEVICE_LABEL = stringPreferencesKey("device_label")
         val CURRENCY_LABEL = stringPreferencesKey("currency_label")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DISTANCE_UNIT = stringPreferencesKey("distance_unit")
         val DEFAULT_TAX_PERCENT = doublePreferencesKey("default_tax_percent")
         val LAST_SYNC_TIMESTAMP = longPreferencesKey("last_sync_timestamp")
     }
 
     val settingsFlow: Flow<WorkshopSettings> = context.workshopDataStore.data.map { prefs ->
         val themeStr = prefs[Keys.THEME_MODE] ?: AppThemeMode.SYSTEM.name
+        val unitStr = prefs[Keys.DISTANCE_UNIT] ?: DistanceUnit.KM.name
         WorkshopSettings(
             workshopName = prefs[Keys.WORKSHOP_NAME] ?: "ورشة الإتقان لصيانة السيارات",
             deviceLabel = prefs[Keys.DEVICE_LABEL] ?: android.os.Build.MODEL.orEmpty().ifBlank { "جهاز الورشة" },
             currencyLabel = prefs[Keys.CURRENCY_LABEL] ?: "ر.س",
             themeMode = runCatching { AppThemeMode.valueOf(themeStr) }.getOrDefault(AppThemeMode.SYSTEM),
+            distanceUnit = runCatching { DistanceUnit.valueOf(unitStr) }.getOrDefault(DistanceUnit.KM),
             defaultTaxPercent = prefs[Keys.DEFAULT_TAX_PERCENT] ?: 15.0,
             lastSyncTimestamp = prefs[Keys.LAST_SYNC_TIMESTAMP] ?: 0L
         )
@@ -43,6 +47,7 @@ class WorkshopPreferences(private val context: Context) {
             prefs[Keys.DEVICE_LABEL] = settings.deviceLabel.trim().ifBlank { "جهاز الورشة" }
             prefs[Keys.CURRENCY_LABEL] = settings.currencyLabel.trim().ifBlank { "ر.س" }
             prefs[Keys.THEME_MODE] = settings.themeMode.name
+            prefs[Keys.DISTANCE_UNIT] = settings.distanceUnit.name
             prefs[Keys.DEFAULT_TAX_PERCENT] = settings.defaultTaxPercent.coerceIn(0.0, 100.0)
         }
     }

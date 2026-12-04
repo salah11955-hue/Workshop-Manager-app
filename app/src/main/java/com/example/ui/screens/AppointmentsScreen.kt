@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.AppointmentEntity
 import com.example.model.AppointmentStatus
@@ -119,11 +121,21 @@ fun AppointmentsScreen(
                 value = uiState.appointmentSearchQuery,
                 onValueChange = onSearchQueryChange,
                 placeholder = { Text("ابحث باسم العميل، اللوحة، السيارة...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.cd_search)) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
                 trailingIcon = {
                     if (uiState.appointmentSearchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cd_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
@@ -358,7 +370,11 @@ private fun AppointmentCard(
                         onClick = onEdit,
                         modifier = Modifier.testTag("edit_appt_${appointment.id}")
                     ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.cd_edit))
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.cd_edit),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                     IconButton(
                         onClick = onDelete,
@@ -380,7 +396,12 @@ private fun AppointmentCard(
                         onClick = onConvertToRepair,
                         modifier = Modifier.testTag("convert_appt_${appointment.id}")
                     ) {
-                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Rounded.Build,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.action_convert_to_repair))
                     }
@@ -397,28 +418,33 @@ fun AppointmentEditorDialog(
     onDismiss: () -> Unit,
     onSave: (AppointmentEntity) -> Unit
 ) {
-    var customerName by remember { mutableStateOf(initial?.customerName ?: "") }
-    var customerPhone by remember { mutableStateOf(initial?.customerPhone ?: "") }
-    var vehicleMakeModel by remember { mutableStateOf(initial?.vehicleMakeModel ?: "") }
-    var plateNumber by remember { mutableStateOf(initial?.plateNumber ?: "") }
-    var serviceType by remember { mutableStateOf(initial?.serviceType ?: "") }
-    var estimatedCost by remember {
+    val draftKey = initial?.id ?: -1L
+    var customerName by rememberSaveable(draftKey) { mutableStateOf(initial?.customerName ?: "") }
+    var customerPhone by rememberSaveable(draftKey) { mutableStateOf(initial?.customerPhone ?: "") }
+    var vehicleMakeModel by rememberSaveable(draftKey) { mutableStateOf(initial?.vehicleMakeModel ?: "") }
+    var plateNumber by rememberSaveable(draftKey) { mutableStateOf(initial?.plateNumber ?: "") }
+    var serviceType by rememberSaveable(draftKey) { mutableStateOf(initial?.serviceType ?: "") }
+    var estimatedCost by rememberSaveable(draftKey) {
         mutableStateOf(
             if (initial != null && initial.estimatedCost > 0.0) initial.estimatedCost.toLong().toString() else ""
         )
     }
-    var notes by remember { mutableStateOf(initial?.notes ?: "") }
-    var scheduledMillis by remember {
+    var notes by rememberSaveable(draftKey) { mutableStateOf(initial?.notes ?: "") }
+    var scheduledMillis by rememberSaveable(draftKey) {
         mutableStateOf(initial?.scheduledAtMillis ?: (System.currentTimeMillis() + 3600_000L))
     }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDatePicker by rememberSaveable(draftKey) { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable(draftKey) { mutableStateOf(false) }
+    var validationError by rememberSaveable(draftKey) { mutableStateOf<String?>(null) }
 
     val quickServices = listOf("صيانة دورية", "فحص كمبيوتر", "فرامل", "تكييف", "تبديل زيت", "كهرباء")
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnClickOutside = false,
+            dismissOnBackPress = true
+        ),
         title = {
             Text(if (initial == null) "حجز موعد صيانة جديد" else "تعديل الموعد")
         },
@@ -593,6 +619,7 @@ fun AppointmentEditorDialog(
         val dateState = rememberDatePickerState(initialSelectedDateMillis = scheduledMillis)
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
             confirmButton = {
                 TextButton(onClick = {
                     dateState.selectedDateMillis?.let { pickedDate ->
@@ -621,6 +648,7 @@ fun AppointmentEditorDialog(
         )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
             title = { Text("تحديد وقت الموعد") },
             text = { TimePicker(state = timeState) },
             confirmButton = {

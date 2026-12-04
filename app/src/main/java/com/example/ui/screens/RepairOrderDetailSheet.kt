@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,11 +71,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.model.DistanceUnit
 import com.example.model.InspectionPhotoItem
 import com.example.model.InvoiceCalculator
 import com.example.model.PhotoPhase
@@ -82,6 +86,7 @@ import com.example.ui.components.LicensePlateBadge
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.paymentStatusColors
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.RacingOrange
 import com.example.util.ArabicFormatters
 import java.io.File
 import java.util.Locale
@@ -91,6 +96,7 @@ import java.util.Locale
 fun RepairOrderDetailSheet(
     order: RepairOrderEntity,
     currency: String,
+    distanceUnit: DistanceUnit = DistanceUnit.KM,
     nowMillis: Long,
     vehicleVisitCount: Int,
     onDismiss: () -> Unit,
@@ -116,44 +122,71 @@ fun RepairOrderDetailSheet(
     onViewVehicleHistory: () -> Unit,
     onDeleteOrder: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val tasks = remember(order.partsJson) { TaskItemsCodec.decode(order.partsJson) }
     val photos = remember(order.photosJson) { PhotoItemsCodec.decode(order.photosJson) }
 
-    var newTaskTitle by remember { mutableStateOf("") }
-    var newTaskCost by remember { mutableStateOf("") }
-    var selectedPhotoPhase by remember { mutableStateOf(PhotoPhase.BEFORE) }
-    var previewPhoto by remember { mutableStateOf<InspectionPhotoItem?>(null) }
+    var newTaskTitle by rememberSaveable(order.id) { mutableStateOf("") }
+    var newTaskCost by rememberSaveable(order.id) { mutableStateOf("") }
+    var selectedPhotoPhase by rememberSaveable(order.id) { mutableStateOf(PhotoPhase.BEFORE) }
+    var previewPhotoId by rememberSaveable(order.id) { mutableStateOf<String?>(null) }
 
-    var mechanicNotes by remember(order.id, order.mechanicNotes) { mutableStateOf(order.mechanicNotes) }
-    var laborText by remember(order.id, order.laborCost) {
+    var mechanicNotes by rememberSaveable(order.id) { mutableStateOf(order.mechanicNotes) }
+    var laborText by rememberSaveable(order.id) {
         mutableStateOf(if (order.laborCost > 0.0) formatNumInput(order.laborCost) else "")
     }
-    var discountText by remember(order.id, order.discountAmount) {
+    var discountText by rememberSaveable(order.id) {
         mutableStateOf(if (order.discountAmount > 0.0) formatNumInput(order.discountAmount) else "")
     }
-    var taxText by remember(order.id, order.taxRatePercent) {
+    var taxText by rememberSaveable(order.id) {
         mutableStateOf(formatNumInput(order.taxRatePercent))
     }
-    var paidText by remember(order.id, order.paidAmount) {
+    var paidText by rememberSaveable(order.id) {
         mutableStateOf(if (order.paidAmount > 0.0) formatNumInput(order.paidAmount) else "")
     }
-    var vinText by remember(order.id, order.vinNumber) { mutableStateOf(order.vinNumber) }
-    var mileageText by remember(order.id, order.mileageKm) {
+    var vinText by rememberSaveable(order.id) { mutableStateOf(order.vinNumber) }
+    var mileageText by rememberSaveable(order.id) {
         mutableStateOf(if (order.mileageKm > 0) order.mileageKm.toString() else "")
     }
-    var nextServiceText by remember(order.id, order.nextServiceKm) {
+    var nextServiceText by rememberSaveable(order.id) {
         mutableStateOf(if (order.nextServiceKm > 0) order.nextServiceKm.toString() else "")
     }
-    var warrantyText by remember(order.id, order.warrantyDays) {
+    var warrantyText by rememberSaveable(order.id) {
         mutableStateOf(order.warrantyDays.toString())
     }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(order.id) { mutableStateOf(false) }
+    var showUnsavedChangesDialog by rememberSaveable(order.id) { mutableStateOf(false) }
+
+    val previewPhoto = remember(photos, previewPhotoId) {
+        photos.find { it.id == previewPhotoId }
+    }
 
     val laborVal = laborText.toDoubleOrNull() ?: 0.0
     val discountVal = discountText.toDoubleOrNull() ?: 0.0
     val taxVal = taxText.toDoubleOrNull() ?: order.taxRatePercent
     val paidVal = paidText.toDoubleOrNull() ?: 0.0
+
+    val hasUnsavedChanges = mechanicNotes != order.mechanicNotes ||
+        kotlin.math.abs(laborVal - order.laborCost) > 0.01 ||
+        kotlin.math.abs(discountVal - order.discountAmount) > 0.01 ||
+        kotlin.math.abs(taxVal - order.taxRatePercent) > 0.01 ||
+        kotlin.math.abs(paidVal - order.paidAmount) > 0.01 ||
+        vinText != order.vinNumber ||
+        (mileageText.toIntOrNull() ?: 0) != order.mileageKm ||
+        (nextServiceText.toIntOrNull() ?: 0) != order.nextServiceKm ||
+        (warrantyText.toIntOrNull() ?: order.warrantyDays) != order.warrantyDays ||
+        newTaskTitle.isNotBlank()
+
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            if (target == SheetValue.Hidden && hasUnsavedChanges) {
+                showUnsavedChangesDialog = true
+                false
+            } else {
+                true
+            }
+        }
+    )
 
     val totals = InvoiceCalculator.calculate(
         tasks = tasks,
@@ -173,7 +206,13 @@ fun RepairOrderDetailSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (hasUnsavedChanges) {
+                showUnsavedChangesDialog = true
+            } else {
+                onDismiss()
+            }
+        },
         sheetState = sheetState
     ) {
         Column(
@@ -218,7 +257,12 @@ fun RepairOrderDetailSheet(
                     onClick = onViewVehicleHistory,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(4.dp))
                     Text("سجل المركبة ($vehicleVisitCount)")
                 }
@@ -278,7 +322,12 @@ fun RepairOrderDetailSheet(
                     .fillMaxWidth()
                     .testTag("attach_inspection_photos_btn")
             ) {
-                Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.AddAPhoto,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
                 Spacer(Modifier.width(8.dp))
                 Text("إرفاق صور (${selectedPhotoPhase.arabicLabel})")
             }
@@ -293,7 +342,7 @@ fun RepairOrderDetailSheet(
                             modifier = Modifier
                                 .size(108.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { previewPhoto = photo }
+                                .clickable { previewPhotoId = photo.id }
                         ) {
                             AsyncImage(
                                 model = File(photo.filePath),
@@ -454,7 +503,7 @@ fun RepairOrderDetailSheet(
                 OutlinedTextField(
                     value = mileageText,
                     onValueChange = { mileageText = it },
-                    label = { Text("العداد الحالي (كم)") },
+                    label = { Text("العداد (${distanceUnit.shortLabel})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -462,7 +511,7 @@ fun RepairOrderDetailSheet(
                 OutlinedTextField(
                     value = nextServiceText,
                     onValueChange = { nextServiceText = it },
-                    label = { Text("الصيانة القادمة") },
+                    label = { Text("القادمة (${distanceUnit.shortLabel})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -662,7 +711,12 @@ fun RepairOrderDetailSheet(
                         .weight(1f)
                         .testTag("share_pdf_invoice_btn")
                 ) {
-                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Rounded.PictureAsPdf,
+                        contentDescription = null,
+                        tint = RacingOrange,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("فاتورة PDF")
                 }
@@ -670,7 +724,12 @@ fun RepairOrderDetailSheet(
                     onClick = onShareStatus,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("إرسال الحالة")
                 }
@@ -695,7 +754,7 @@ fun RepairOrderDetailSheet(
     }
 
     previewPhoto?.let { photo ->
-        Dialog(onDismissRequest = { previewPhoto = null }) {
+        Dialog(onDismissRequest = { previewPhotoId = null }) {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = Color.Black,
@@ -711,7 +770,7 @@ fun RepairOrderDetailSheet(
                             .height(420.dp)
                     )
                     IconButton(
-                        onClick = { previewPhoto = null },
+                        onClick = { previewPhotoId = null },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .background(Color.Black.copy(alpha = 0.6f), CircleShape)
@@ -726,6 +785,7 @@ fun RepairOrderDetailSheet(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
             title = { Text("تأكيد الحذف") },
             text = { Text("هل تريد حذف أمر الإصلاح ${order.orderCode} نهائياً؟") },
             confirmButton = {
@@ -736,6 +796,50 @@ fun RepairOrderDetailSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showUnsavedChangesDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedChangesDialog = false },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+            title = { Text("تعديلات غير محفوظة") },
+            text = { Text("لديك بيانات لم تُحفظ بعد في أمر الإصلاح ${order.orderCode}. هل تريد حفظها قبل الإغلاق؟") },
+            confirmButton = {
+                Button(onClick = {
+                    if (newTaskTitle.isNotBlank()) {
+                        onAddTask(newTaskTitle, newTaskCost.toDoubleOrNull() ?: 0.0)
+                        newTaskTitle = ""
+                        newTaskCost = ""
+                    }
+                    onSaveBillingAndDetails(
+                        mechanicNotes,
+                        laborVal,
+                        discountVal,
+                        taxVal,
+                        paidVal,
+                        vinText,
+                        mileageText.toIntOrNull() ?: 0,
+                        nextServiceText.toIntOrNull() ?: 0,
+                        warrantyText.toIntOrNull() ?: 30
+                    )
+                    showUnsavedChangesDialog = false
+                    onDismiss()
+                }) { Text("حفظ وإغلاق") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showUnsavedChangesDialog = false
+                        onDismiss()
+                    }) {
+                        Text("تجاهل", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { showUnsavedChangesDialog = false }) {
+                        Text("العودة")
+                    }
+                }
             }
         )
     }

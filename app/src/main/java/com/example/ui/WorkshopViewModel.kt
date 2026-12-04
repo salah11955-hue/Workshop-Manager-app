@@ -337,7 +337,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                         context = context,
                         order = order,
                         workshopName = settings.workshopName,
-                        currency = settings.currencyLabel
+                        currency = settings.currencyLabel,
+                        distanceUnit = settings.distanceUnit
                     )
                 }
                 pdfResult.onSuccess { uri ->
@@ -370,7 +371,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             val intent = WorkshopSyncManager.buildCustomerStatusShareIntent(
                 order = order,
                 workshopName = s.workshopName,
-                currency = s.currencyLabel
+                currency = s.currencyLabel,
+                distanceUnit = s.distanceUnit
             )
             _events.emit(WorkshopUiEvent.LaunchChooser(intent))
         }
