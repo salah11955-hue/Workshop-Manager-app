@@ -1,0 +1,118 @@
+package com.example.sync
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.content.FileProvider
+import com.example.data.local.RepairOrderEntity
+import com.example.data.local.TaskItemsCodec
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object WorkshopSyncManager {
+
+    fun exportBundleToShareUri(context: Context, bundle: WorkshopSyncBundle): Uri {
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        // Clean old temporary export files older than 24h
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        exportDir.listFiles()?.forEach { file ->
+            if (file.lastModified() < cutoff) file.delete()
+        }
+
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(bundle.exportedAt))
+        val outFile = File(exportDir, "workshop_sync_$stamp.json")
+        outFile.writeText(SyncBundleCodec.encode(bundle), Charsets.UTF_8)
+
+        return FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            outFile
+        )
+    }
+
+    fun buildLocalShareChooserIntent(
+        context: Context,
+        fileUri: Uri,
+        workshopName: String
+    ): Intent {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            // Using */* ensures Quick Share, Nearby Share, and Bluetooth OPP all appear in Sharesheet
+            type = "*/*"
+            putExtra(Intent.EXTRA_STREAM, fileUri)
+            putExtra(Intent.EXTRA_SUBJECT, "مزامنة بيانات $workshopName")
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "ملف مزامنة ورشة الصيانة ($workshopName) - افتحه في تطبيق مدير الورشة"
+            )
+            clipData = ClipData.newUri(context.contentResolver, "WorkshopSync", fileUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(sendIntent, "إرسال عبر Quick Share أو البلوتوث")
+    }
+
+    fun buildCustomerStatusShareIntent(
+        order: RepairOrderEntity,
+        workshopName: String,
+        currency: String
+    ): Intent {
+        val tasks = TaskItemsCodec.decode(order.partsJson)
+        val total = tasks.sumOf { it.cost } + order.laborCost
+        val doneCount = tasks.count { it.isDone }
+        val message = buildString {
+            appendLine("🔧 $workshopName")
+            appendLine("تحديث حالة الصيانة (${order.orderCode})")
+            appendLine("━━━━━━━━━━━━━━")
+            appendLine("السيارة: ${order.vehicleMakeModel} (${order.plateNumber})")
+            appendLine("المرحلة الحالية: ${order.stage.arabicLabel}")
+            if (order.technicianName.isNotBlank()) {
+                appendLine("الفني المسؤول: ${order.technicianName} (${order.bayNumber})")
+            }
+            if (tasks.isNotEmpty()) {
+                appendLine("الأعمال المنجزة: $doneCount من ${tasks.size}")
+            }
+            if (order.mechanicNotes.isNotBlank()) {
+                appendLine("ملاحظات الفني: ${order.mechanicNotes}")
+            }
+            if (total > 0.0) {
+                appendLine("التكلفة التقديرية: ${String.format(Locale.US, "%.0f", total)} $currency")
+            }
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        return Intent.createChooser(intent, "مشاركة حالة الإصلاح مع العميل")
+    }
+
+    fun readSyncBundleFromUri(context: Context, uri: Uri): Result<WorkshopSyncBundle> {
+        return runCatching {
+            val rawText = context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).readText()
+            } ?: throw IllegalStateException("تعذر فتح الملف المحدد")
+            SyncBundleCodec.decode(rawText).getOrThrow()
+        }
+    }
+
+    fun writeTextToUri(context: Context, uri: Uri, content: String): Result<Unit> {
+        return runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+                stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    writer.write(content)
+                }
+            } ?: throw IllegalStateException("تعذر الكتابة في المسار المحدد")
+        }
+    }
+
+    fun suggestedBackupFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        return "workshop_backup_$stamp.json"
+    }
+
+    fun suggestedCsvFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+        return "workshop_report_$stamp.csv"
+    }
+}

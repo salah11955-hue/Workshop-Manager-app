@@ -1,0 +1,48 @@
+<resources>
+    <string name="app_name">مدير الورشة</string>
+    <string name="nav_dashboard">لوحة المتابعة</string>
+    <string name="nav_appointments">المواعيد</string>
+    <string name="nav_repairs">الإصلاحات</string>
+    <string name="nav_sync">المزامنة</string>
+
+    <string name="dashboard_title">ورشة الصيانة</string>
+    <string name="dashboard_subtitle">متابعة فورية للمواعيد وحالة السيارات</string>
+    <string name="stat_active_repairs">قيد الإصلاح</string>
+    <string name="stat_ready_pickup">جاهز للتسليم</string>
+    <string name="stat_today_appointments">مواعيد اليوم</string>
+    <string name="stat_waiting_parts">بانتظار قطع</string>
+
+    <string name="action_new_appointment">موعد جديد</string>
+    <string name="action_new_repair">أمر إصلاح</string>
+    <string name="action_share_sync">مشاركة عبر Quick Share / بلوتوث</string>
+    <string name="action_import_sync">استيراد ملف مزامنة</string>
+    <string name="action_save_backup">حفظ نسخة محلية</string>
+    <string name="action_export_csv">تصدير تقرير CSV</string>
+    <string name="action_load_demo">إضافة بيانات تجريبية</string>
+    <string name="action_next_stage">المرحلة التالية</string>
+    <string name="action_convert_to_repair">فتح أمر إصلاح</string>
+    <string name="action_share_customer_status">مشاركة الحالة للعميل</string>
+
+    <string name="sync_screen_title">التصدير والمزامنة المحلية</string>
+    <string name="sync_screen_subtitle">تبادل قاعدة بيانات الورشة بين الأجهزة عبر Quick Share والبلوتوث دون إنترنت</string>
+    <string name="sync_preview_title">معاينة المزامنة الذكية</string>
+    <string name="sync_mode_smart">دمج ذكي (الأحدث يفوز)</string>
+    <string name="sync_mode_replace">استبدال كامل للبيانات المحلية</string>
+    <string name="sync_apply">تأكيد المزامنة</string>
+    <string name="sync_cancel">إلغاء</string>
+
+    <string name="empty_appointments_title">لا توجد مواعيد مجدولة</string>
+    <string name="empty_appointments_desc">أضف موعد صيانة جديد أو استورد بيانات من جهاز آخر</string>
+    <string name="empty_repairs_title">لا توجد سيارات في الورشة حالياً</string>
+    <string name="empty_repairs_desc">افتح أمر إصلاح جديد أو حوّل موعداً قائماً لبدء التتبع الفوري</string>
+
+    <string name="cd_workshop_hero">رسم توضيحي لورشة صيانة السيارات</string>
+    <string name="cd_add_item">إضافة جديد</string>
+    <string name="cd_back">رجوع</string>
+    <string name="cd_search">بحث</string>
+    <string name="cd_close">إغلاق</string>
+    <string name="cd_delete">حذف</string>
+    <string name="cd_edit">تعديل</string>
+    <string name="cd_share">مشاركة</string>
+    <string name="cd_settings">إعدادات الورشة</string>
+</resources>
