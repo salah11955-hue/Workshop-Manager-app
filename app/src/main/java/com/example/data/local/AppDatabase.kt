@@ -12,15 +12,27 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         AppointmentEntity::class,
         RepairOrderEntity::class,
+        CustomerEntity::class,
+        VehicleEntity::class,
+        InventoryPartEntity::class,
+        ServicePackageEntity::class,
+        TechnicianEntity::class,
+        ExpenseEntity::class,
         SyncLogEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun appointmentDao(): AppointmentDao
     abstract fun repairOrderDao(): RepairOrderDao
+    abstract fun customerDao(): CustomerDao
+    abstract fun vehicleDao(): VehicleDao
+    abstract fun inventoryPartDao(): InventoryPartDao
+    abstract fun servicePackageDao(): ServicePackageDao
+    abstract fun technicianDao(): TechnicianDao
+    abstract fun expenseDao(): ExpenseDao
     abstract fun syncLogDao(): SyncLogDao
 
     companion object {
@@ -38,6 +50,124 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN orderType TEXT NOT NULL DEFAULT 'REPAIR_ORDER'")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN dviJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN damageMarkersJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN activeTimerStartedAt INTEGER")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN trackedWorkMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN partsCostTotal REAL NOT NULL DEFAULT 0.0")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS customers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        syncUuid TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        phone TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isDeleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_customers_syncUuid ON customers(syncUuid)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS vehicles (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        syncUuid TEXT NOT NULL,
+                        customerSyncUuid TEXT NOT NULL,
+                        makeModel TEXT NOT NULL,
+                        plateNumber TEXT NOT NULL,
+                        vinNumber TEXT NOT NULL,
+                        modelYear INTEGER NOT NULL,
+                        lastMileageKm INTEGER NOT NULL,
+                        notes TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isDeleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_vehicles_syncUuid ON vehicles(syncUuid)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS inventory_parts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        syncUuid TEXT NOT NULL,
+                        partNumber TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        brand TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        quantityOnHand INTEGER NOT NULL,
+                        minStockLevel INTEGER NOT NULL,
+                        costPrice REAL NOT NULL,
+                        sellingPrice REAL NOT NULL,
+                        supplierName TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isDeleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_inventory_parts_syncUuid ON inventory_parts(syncUuid)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS service_packages (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        syncUuid TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        defaultLaborCost REAL NOT NULL,
+                        itemsJson TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isDeleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_service_packages_syncUuid ON service_packages(syncUuid)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS technicians (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        syncUuid TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        specialty TEXT NOT NULL,
+                        phone TEXT NOT NULL,
+                        hourlyCost REAL NOT NULL,
+                        isActive INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isDeleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_technicians_syncUuid ON technicians(syncUuid)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS expenses (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        syncUuid TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        supplierOrNote TEXT NOT NULL,
+                        incurredAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isDeleted INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_expenses_syncUuid ON expenses(syncUuid)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -48,7 +178,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "workshop_manager.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

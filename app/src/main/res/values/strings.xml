@@ -1,13 +1,13 @@
 <resources>
     <string name="app_name">مدير الورشة</string>
     <string name="nav_dashboard">الرئيسية</string>
-    <string name="nav_bays">الرافعات</string>
+    <string name="nav_bays">العمليات</string>
     <string name="nav_appointments">المواعيد</string>
     <string name="nav_repairs">الإصلاحات</string>
     <string name="nav_sync">المزامنة</string>
 
     <string name="dashboard_title">ورشة الصيانة</string>
-    <string name="bays_title">الرافعات والتقارير</string>
+    <string name="bays_title">العمليات والمخزون والعملاء</string>
     <string name="dashboard_subtitle">متابعة فورية للمواعيد وحالة السيارات</string>
     <string name="stat_active_repairs">قيد الإصلاح</string>
     <string name="stat_ready_pickup">جاهز للتسليم</string>

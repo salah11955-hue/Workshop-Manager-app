@@ -27,8 +27,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,7 +60,9 @@ import com.example.R
 import com.example.data.local.AppointmentEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.model.AppointmentStatus
-import com.example.model.RepairStage
+import com.example.model.OrderType
+import com.example.model.UserRole
+import com.example.ui.MaintenanceReminderItem
 import com.example.ui.WorkshopTab
 import com.example.ui.WorkshopUiState
 import com.example.ui.components.EmptyWorkshopState
@@ -78,6 +83,7 @@ import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusEmeraldBg
 import com.example.ui.theme.StatusPurple
 import com.example.ui.theme.StatusPurpleBg
+import com.example.ui.theme.StatusCrimson
 import com.example.util.ArabicFormatters
 
 @Composable
@@ -89,14 +95,18 @@ fun DashboardScreen(
     onOpenRepairDetail: (RepairOrderEntity) -> Unit,
     onAdvanceRepairStage: (RepairOrderEntity) -> Unit,
     onConvertAppointment: (AppointmentEntity) -> Unit,
+    onShareReminder: (MaintenanceReminderItem) -> Unit,
     onQuickShareSync: () -> Unit,
     onLoadDemoData: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeRepairs = uiState.repairOrders.filter { it.stage.isActiveInBay() }
+    val activeRepairs = uiState.repairOrders.filter {
+        it.orderType == OrderType.REPAIR_ORDER && it.stage.isActiveInBay()
+    }
     val upcomingAppointments = uiState.appointments
         .filter { it.status == AppointmentStatus.CONFIRMED || it.status == AppointmentStatus.ARRIVED }
         .take(4)
+    val isAdmin = uiState.settings.activeRole == UserRole.ADMIN
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -108,7 +118,7 @@ fun DashboardScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(195.dp)
                     .clip(MaterialTheme.shapes.large)
             ) {
                 Image(
@@ -125,7 +135,7 @@ fun DashboardScreen(
                                 colors = listOf(
                                     NavyDeep.copy(alpha = 0.94f),
                                     NavyDeep.copy(alpha = 0.72f),
-                                    NavyDeep.copy(alpha = 0.40f)
+                                    NavyDeep.copy(alpha = 0.42f)
                                 )
                             )
                         )
@@ -137,16 +147,37 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = RacingOrange
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "متابعة الورشة الفورية",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Surface(shape = RoundedCornerShape(50), color = RacingOrange) {
+                                Text(
+                                    text = "متابعة الورشة الفورية",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { onNavigateTab(WorkshopTab.SYNC) },
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.22f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Text(
+                                        text = uiState.settings.activeRole.arabicLabel.substringBefore(" "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -157,9 +188,9 @@ fun DashboardScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${uiState.stats.activeRepairsCount} سيارة في الورشة • ${uiState.stats.readyForPickupCount} جاهزة للتسليم",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.85f)
+                            text = "${uiState.stats.activeRepairsCount} سيارة بالورشة • ${uiState.stats.openEstimatesCount} عروض أسعار • ${uiState.stats.readyForPickupCount} جاهزة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.88f)
                         )
                     }
 
@@ -169,16 +200,13 @@ fun DashboardScreen(
                     ) {
                         Button(
                             onClick = onOpenNewRepair,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = RacingOrange,
-                                contentColor = Color.White
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = RacingOrange, contentColor = Color.White),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("hero_new_repair_btn")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("أمر إصلاح", style = MaterialTheme.typography.labelLarge)
+                            Text("أمر / كشف", style = MaterialTheme.typography.labelLarge)
                         }
                         FilledTonalButton(
                             onClick = onOpenNewAppointment,
@@ -209,7 +237,7 @@ fun DashboardScreen(
             }
         }
 
-        // KPI Grid (2 rows x 2 cols)
+        // KPI Grid
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -263,7 +291,7 @@ fun DashboardScreen(
                     )
                 }
 
-                // Live Bays & Revenue Snapshot Bar
+                // Live Bays, Stock Alert & Net Profit Snapshot Bar
                 val occupiedBays = uiState.bayOccupancy.count { it.isOccupied }
                 val totalBays = uiState.bayOccupancy.size.coerceAtLeast(1)
                 Card(
@@ -282,35 +310,99 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "إشغال الرافعات: $occupiedBays من $totalBays",
+                                text = "الرافعات: $occupiedBays/$totalBays  •  العملاء: ${uiState.customers.size}  •  القطع: ${uiState.inventoryParts.size}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "تحصيل الشهر: ${ArabicFormatters.formatCurrency(uiState.revenueAnalytics.monthCollectedTotal, uiState.settings.currencyLabel)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StatusEmerald
-                            )
+                            if (isAdmin) {
+                                Text(
+                                    text = "صافي الشهر: ${ArabicFormatters.formatCurrency(uiState.revenueAnalytics.monthNetProfit, uiState.settings.currencyLabel)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (uiState.revenueAnalytics.monthNetProfit >= 0) StatusEmerald else StatusCrimson
+                                )
+                            }
+                            if (uiState.stats.lowStockPartsCount > 0) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        text = "${uiState.stats.lowStockPartsCount} قطعة وصلت للحد الأدنى",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusAmber
+                                    )
+                                }
+                            }
                         }
                         FilledTonalButton(
                             onClick = { onNavigateTab(WorkshopTab.BAYS) },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("الرافعات والسجل", style = MaterialTheme.typography.labelMedium)
+                            Text("الإدارة والمخزن", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
             }
         }
 
-        // Empty welcome helper if both tables are empty
+        // Maintenance & Warranty Reminders
+        if (uiState.reminders.isNotEmpty()) {
+            item {
+                SectionHeaderRow(
+                    title = "تذكيرات الصيانة والضمان (${uiState.reminders.size})",
+                    actionText = "عرض السجل",
+                    onAction = { onNavigateTab(WorkshopTab.BAYS) }
+                )
+            }
+            items(uiState.reminders.take(3), key = { it.id }) { rem ->
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, if (rem.isUrgent) StatusAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = if (rem.isUrgent) RacingOrange else StatusBlue
+                            )
+                            Column {
+                                Text(rem.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "${rem.vehicleMakeModel} — ${rem.customerName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { onShareReminder(rem) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("تذكير", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+
         if (uiState.repairOrders.isEmpty() && uiState.appointments.isEmpty()) {
             item {
                 EmptyWorkshopState(
                     title = "ابدأ تشغيل الورشة الآن",
-                    description = "يمكنك إضافة موعد أو أمر إصلاح جديد، أو تحميل بيانات تجريبية جاهزة لاستعراض التتبع الفوري والمزامنة.",
+                    description = "يمكنك إضافة موعد أو أمر إصلاح جديد، أو تحميل بيانات ورشة هونداي وفورد التجريبية الشاملة.",
                     primaryActionLabel = stringResource(R.string.action_load_demo),
                     onPrimaryAction = onLoadDemoData,
                     secondaryActionLabel = stringResource(R.string.action_new_repair),
@@ -319,7 +411,6 @@ fun DashboardScreen(
             }
         }
 
-        // Live Repairs Section
         if (activeRepairs.isNotEmpty()) {
             item {
                 SectionHeaderRow(
@@ -338,7 +429,6 @@ fun DashboardScreen(
             }
         }
 
-        // Upcoming Appointments Section
         if (upcomingAppointments.isNotEmpty()) {
             item {
                 SectionHeaderRow(
@@ -359,24 +449,14 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun SectionHeaderRow(
-    title: String,
-    actionText: String,
-    onAction: () -> Unit
-) {
+private fun SectionHeaderRow(title: String, actionText: String, onAction: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        TextButton(onClick = onAction) {
-            Text(actionText, style = MaterialTheme.typography.labelLarge)
-        }
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+        TextButton(onClick = onAction) { Text(actionText, style = MaterialTheme.typography.labelLarge) }
     }
 }
 
@@ -397,10 +477,7 @@ private fun LiveRepairSnapshotCard(
             .fillMaxWidth()
             .testTag("dash_repair_card_${order.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -413,18 +490,10 @@ private fun LiveRepairSnapshotCard(
                 ) {
                     Text(
                         text = order.orderCode,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.secondary
                     )
-                    Text(
-                        text = order.vehicleMakeModel,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(order.vehicleMakeModel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PriorityBadge(order.priority)
@@ -447,21 +516,9 @@ private fun LiveRepairSnapshotCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.HourglassTop,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "في المرحلة ${ArabicFormatters.formatRelativeElapsed(order.stageUpdatedAt, nowMillis)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.HourglassTop, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                    Text("في المرحلة ${ArabicFormatters.formatRelativeElapsed(order.stageUpdatedAt, nowMillis)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (nextStage != null) {
                     FilledTonalButton(
@@ -469,16 +526,9 @@ private fun LiveRepairSnapshotCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("dash_advance_btn_${order.id}")
                     ) {
-                        Text(
-                            text = "نقل لـ ${nextStage.shortLabel}",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        Text("نقل لـ ${nextStage.shortLabel}", style = MaterialTheme.typography.labelMedium)
                         Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -507,43 +557,17 @@ private fun DashboardAppointmentCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusBadgePill(label = appointment.status.arabicLabel, fgColor = fg, bgColor = bg)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = ArabicFormatters.formatDateTime(appointment.scheduledAtMillis),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text(ArabicFormatters.formatDateTime(appointment.scheduledAtMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Text(
-                    text = "${appointment.vehicleMakeModel} — ${appointment.customerName}",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = appointment.serviceType,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text("${appointment.vehicleMakeModel} — ${appointment.customerName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(appointment.serviceType, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             OutlinedButton(
@@ -551,12 +575,7 @@ private fun DashboardAppointmentCard(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("dash_convert_appt_${appointment.id}")
             ) {
-                Icon(
-                    Icons.Rounded.DirectionsCar,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(16.dp)
-                )
+                Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("استلام", style = MaterialTheme.typography.labelMedium)
             }

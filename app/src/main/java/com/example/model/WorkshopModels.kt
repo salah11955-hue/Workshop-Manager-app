@@ -28,6 +28,11 @@ enum class RepairStage(val arabicLabel: String, val stepIndex: Int, val shortLab
     fun isActiveInBay(): Boolean = this != DELIVERED
 }
 
+enum class OrderType(val arabicLabel: String, val badgeLabel: String) {
+    REPAIR_ORDER("أمر إصلاح", "أمر عمل"),
+    ESTIMATE("عرض سعر / كشف", "عرض سعر")
+}
+
 enum class RepairPriority(val arabicLabel: String) {
     NORMAL("عادي"),
     URGENT("عاجل")
@@ -44,6 +49,45 @@ enum class PhotoPhase(val arabicLabel: String) {
     AFTER("بعد الإصلاح")
 }
 
+enum class DviCondition(val arabicLabel: String, val shortLabel: String) {
+    UNCHECKED("غير مفحوص", "—"),
+    GOOD("سليم", "سليم"),
+    ATTENTION("يحتاج متابعة", "متابعة"),
+    URGENT("تالف / عاجل", "عاجل")
+}
+
+enum class DamageSeverity(val arabicLabel: String) {
+    SCRATCH("خدش سطحي"),
+    DENT("طعجة / صدمة"),
+    PAINT("رش / دهان"),
+    BROKEN("كسر / مفقود")
+}
+
+enum class VehicleZone(val zoneId: String, val arabicLabel: String) {
+    FRONT_BUMPER("front_bumper", "الصدام الأمامي"),
+    HOOD("hood", "كبوت المحرك"),
+    WINDSHIELD("windshield", "الزجاج الأمامي"),
+    ROOF("roof", "السقف"),
+    LEFT_SIDE("left_side", "الجانب الأيسر والأبواب"),
+    RIGHT_SIDE("right_side", "الجانب الأيمن والأبواب"),
+    REAR_TRUNK("rear_trunk", "الشنطة الخلفية"),
+    REAR_BUMPER("rear_bumper", "الصدام الخلفي")
+}
+
+enum class ExpenseCategory(val arabicLabel: String) {
+    PARTS_PURCHASE("مشتريات قطع غيار"),
+    SALARIES("رواتب وعمولات"),
+    RENT_UTILITIES("إيجار وكهرباء ومياه"),
+    TOOLS_EQUIPMENT("أدوات ومعدات"),
+    OTHER("مصروفات تشغيلية أخرى")
+}
+
+enum class UserRole(val arabicLabel: String, val description: String) {
+    ADMIN("الإدارة (كامل الصلاحيات)", "وصول كامل للتقارير المالية، المصروفات، الحذف، والإعدادات"),
+    RECEPTION("الاستقبال", "إدارة المواعيد، العملاء، أوامر الإصلاح وعروض الأسعار دون حذف أو تقارير مالية"),
+    TECHNICIAN("الفني", "متابعة مراحل الإصلاح، الفحص الرقمي DVI، الصور، ومؤقت العمل فقط")
+}
+
 enum class SyncDirection(val arabicLabel: String) {
     EXPORT("تصدير ومشاركة"),
     IMPORT("استيراد ودمج")
@@ -56,12 +100,12 @@ enum class SyncMergeMode(val arabicLabel: String, val description: String) {
     ),
     REPLACE_ALL(
         "استبدال كامل",
-        "يستبدل جميع المواعيد وأوامر الإصلاح المحلية بمحتوى الملف المستورد"
+        "يستبدل جميع البيانات المحلية بمحتوى الملف المستورد"
     )
 }
 
 enum class SyncScope(val arabicLabel: String, val description: String) {
-    FULL("كل البيانات", "تصدير جميع المواعيد وأوامر الإصلاح"),
+    FULL("كل البيانات", "تصدير جميع المواعيد وأوامر الإصلاح والعملاء والمخزون"),
     DELTA_SINCE_LAST("التعديلات الجديدة فقط (Delta)", "يرسل السجلات المضافة أو المعدلة منذ آخر مزامنة فقط لتسريع البلوتوث"),
     TODAY_ONLY("سجلات اليوم فقط", "يرسل مواعيد وإصلاحات اليوم النشطة فقط")
 }
@@ -82,7 +126,10 @@ data class RepairTaskItem(
     val id: String,
     val title: String,
     val cost: Double = 0.0,
-    val isDone: Boolean = false
+    val isDone: Boolean = false,
+    val inventoryPartUuid: String? = null,
+    val quantity: Int = 1,
+    val unitCostBasis: Double = 0.0
 )
 
 @JsonClass(generateAdapter = true)
@@ -93,6 +140,49 @@ data class InspectionPhotoItem(
     val caption: String = "",
     val capturedAt: Long = System.currentTimeMillis()
 )
+
+@JsonClass(generateAdapter = true)
+data class DviCheckItem(
+    val id: String,
+    val category: String,
+    val title: String,
+    val condition: DviCondition = DviCondition.UNCHECKED,
+    val note: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class VehicleDamageMarker(
+    val id: String,
+    val zoneId: String,
+    val zoneLabel: String,
+    val severity: DamageSeverity = DamageSeverity.SCRATCH,
+    val note: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class ServicePackageItemDto(
+    val title: String,
+    val cost: Double = 0.0,
+    val quantity: Int = 1,
+    val unitCostBasis: Double = 0.0
+)
+
+object DefaultDviChecklist {
+    fun standardPoints(): List<DviCheckItem> = listOf(
+        DviCheckItem("dvi_oil", "المحرك والسوائل", "زيت المحرك والفلتر"),
+        DviCheckItem("dvi_coolant", "المحرك والسوائل", "ماء الرديتر ودورة التبريد"),
+        DviCheckItem("dvi_trans_oil", "المحرك والسوائل", "زيت القير (ناقل الحركة)"),
+        DviCheckItem("dvi_battery", "الكهرباء والتشغيل", "البطارية والدينمو"),
+        DviCheckItem("dvi_lights", "الكهرباء والتشغيل", "الأنوار والإشارات"),
+        DviCheckItem("dvi_ac", "الكهرباء والتشغيل", "كفاءة التكييف والفريون"),
+        DviCheckItem("dvi_brakes_f", "الفرامل والتعليق", "الفحمات والهوبات الأمامية"),
+        DviCheckItem("dvi_brakes_r", "الفرامل والتعليق", "الفحمات والهوبات الخلفية"),
+        DviCheckItem("dvi_suspension", "الفرامل والتعليق", "المساعدات والمقصات والأذرعة"),
+        DviCheckItem("dvi_tires", "الإطارات والسلامة", "حالة الإطارات وضغط الهواء"),
+        DviCheckItem("dvi_wipers", "الإطارات والسلامة", "المساحات وزيت الفرامل"),
+        DviCheckItem("dvi_obd", "الفحص الإلكتروني", "قراءة كمبيوتر السيارة (OBD)")
+    )
+}
 
 data class InvoiceTotals(
     val partsSubtotal: Double,
@@ -105,7 +195,8 @@ data class InvoiceTotals(
     val grandTotal: Double,
     val paidAmount: Double,
     val remainingAmount: Double,
-    val computedPaymentStatus: PaymentStatus
+    val computedPaymentStatus: PaymentStatus,
+    val partsCostBasis: Double = 0.0
 )
 
 object InvoiceCalculator {
@@ -116,7 +207,12 @@ object InvoiceCalculator {
         taxRatePercent: Double,
         paidAmount: Double
     ): InvoiceTotals {
-        val partsSubtotal = tasks.sumOf { it.cost.coerceAtLeast(0.0) }
+        val partsSubtotal = tasks.sumOf {
+            (it.cost.coerceAtLeast(0.0) * it.quantity.coerceAtLeast(1))
+        }
+        val costBasis = tasks.sumOf {
+            (it.unitCostBasis.coerceAtLeast(0.0) * it.quantity.coerceAtLeast(1))
+        }
         val cleanLabor = laborCost.coerceAtLeast(0.0)
         val beforeDiscount = partsSubtotal + cleanLabor
         val cleanDiscount = discountAmount.coerceIn(0.0, beforeDiscount)
@@ -143,19 +239,22 @@ object InvoiceCalculator {
             grandTotal = grandTotal,
             paidAmount = cleanPaid,
             remainingAmount = remaining,
-            computedPaymentStatus = status
+            computedPaymentStatus = status,
+            partsCostBasis = costBasis
         )
     }
 }
 
 data class WorkshopSettings(
-    val workshopName: String = "ورشة الإتقان لصيانة السيارات",
+    val workshopName: String = "خبراء هونداي وفورد لصيانة السيارات",
     val deviceLabel: String = "جهاز الاستقبال",
     val currencyLabel: String = "ر.س",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val distanceUnit: DistanceUnit = DistanceUnit.KM,
     val defaultTaxPercent: Double = 15.0,
-    val lastSyncTimestamp: Long = 0L
+    val lastSyncTimestamp: Long = 0L,
+    val adminPin: String = "",
+    val activeRole: UserRole = UserRole.ADMIN
 )
 
 object WorkshopBays {

@@ -1,10 +1,18 @@
 package com.example.sync
 
 import com.example.data.local.AppointmentEntity
+import com.example.data.local.CustomerEntity
+import com.example.data.local.ExpenseEntity
+import com.example.data.local.InventoryPartEntity
 import com.example.data.local.RepairOrderEntity
+import com.example.data.local.ServicePackageEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.data.local.TechnicianEntity
+import com.example.data.local.VehicleEntity
 import com.example.model.AppointmentStatus
+import com.example.model.ExpenseCategory
 import com.example.model.InvoiceCalculator
+import com.example.model.OrderType
 import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
@@ -21,13 +29,19 @@ const val SYNC_BUNDLE_FORMAT = "workshop_manager_sync_v1"
 @JsonClass(generateAdapter = true)
 data class WorkshopSyncBundle(
     val format: String = SYNC_BUNDLE_FORMAT,
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val syncScope: String = SyncScope.FULL.name,
     val workshopName: String = "ورشة الصيانة",
     val sourceDevice: String = "جهاز الورشة",
     val exportedAt: Long = System.currentTimeMillis(),
     val appointments: List<SyncAppointmentDto> = emptyList(),
-    val repairOrders: List<SyncRepairOrderDto> = emptyList()
+    val repairOrders: List<SyncRepairOrderDto> = emptyList(),
+    val customers: List<SyncCustomerDto> = emptyList(),
+    val vehicles: List<SyncVehicleDto> = emptyList(),
+    val inventoryParts: List<SyncInventoryPartDto> = emptyList(),
+    val servicePackages: List<SyncServicePackageDto> = emptyList(),
+    val technicians: List<SyncTechnicianDto> = emptyList(),
+    val expenses: List<SyncExpenseDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -69,7 +83,7 @@ data class SyncRepairOrderDto(
     val estimatedCompletionAt: Long? = null,
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false,
-    // v2 fields defaulted for backward compatibility with v1 bundles
+    // v2 fields
     val vinNumber: String = "",
     val mileageKm: Int = 0,
     val nextServiceKm: Int = 0,
@@ -77,7 +91,90 @@ data class SyncRepairOrderDto(
     val discountAmount: Double = 0.0,
     val taxRatePercent: Double = 15.0,
     val paidAmount: Double = 0.0,
-    val paymentStatus: String = PaymentStatus.UNPAID.name
+    val paymentStatus: String = PaymentStatus.UNPAID.name,
+    // v3 fields
+    val orderType: String = OrderType.REPAIR_ORDER.name,
+    val dviJson: String = "[]",
+    val damageMarkersJson: String = "[]",
+    val trackedWorkMillis: Long = 0L,
+    val partsCostTotal: Double = 0.0
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncCustomerDto(
+    val syncUuid: String,
+    val name: String,
+    val phone: String = "",
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncVehicleDto(
+    val syncUuid: String,
+    val customerSyncUuid: String = "",
+    val makeModel: String,
+    val plateNumber: String = "",
+    val vinNumber: String = "",
+    val modelYear: Int = 0,
+    val lastMileageKm: Int = 0,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncInventoryPartDto(
+    val syncUuid: String,
+    val partNumber: String = "",
+    val name: String,
+    val brand: String = "",
+    val category: String = "عام",
+    val quantityOnHand: Int = 0,
+    val minStockLevel: Int = 3,
+    val costPrice: Double = 0.0,
+    val sellingPrice: Double = 0.0,
+    val supplierName: String = "",
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncServicePackageDto(
+    val syncUuid: String,
+    val title: String,
+    val description: String = "",
+    val defaultLaborCost: Double = 0.0,
+    val itemsJson: String = "[]",
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncTechnicianDto(
+    val syncUuid: String,
+    val name: String,
+    val specialty: String = "ميكانيكا وكهرباء",
+    val phone: String = "",
+    val hourlyCost: Double = 0.0,
+    val isActive: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncExpenseDto(
+    val syncUuid: String,
+    val title: String,
+    val category: String = ExpenseCategory.OTHER.name,
+    val amount: Double = 0.0,
+    val supplierOrNote: String = "",
+    val incurredAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
 )
 
 data class SyncPreviewSummary(
@@ -87,10 +184,11 @@ data class SyncPreviewSummary(
     val newRepairOrders: Int,
     val updatedRepairOrders: Int,
     val skippedOlderOrSame: Int,
-    val channelLabel: String
+    val channelLabel: String,
+    val additionalRecordsCount: Int = 0
 ) {
     val totalChangesInSmartMode: Int
-        get() = newAppointments + updatedAppointments + newRepairOrders + updatedRepairOrders
+        get() = newAppointments + updatedAppointments + newRepairOrders + updatedRepairOrders + additionalRecordsCount
 }
 
 object SyncBundleCodec {
@@ -203,13 +301,18 @@ object SyncBundleCodec {
                 discountAmount = obj.doubleVal("discountAmount", 0.0),
                 taxRatePercent = obj.doubleVal("taxRatePercent", 15.0),
                 paidAmount = obj.doubleVal("paidAmount", 0.0),
-                paymentStatus = obj.str("paymentStatus", PaymentStatus.UNPAID.name)
+                paymentStatus = obj.str("paymentStatus", PaymentStatus.UNPAID.name),
+                orderType = obj.str("orderType", OrderType.REPAIR_ORDER.name),
+                dviJson = obj.str("dviJson", "[]").ifBlank { "[]" },
+                damageMarkersJson = obj.str("damageMarkersJson", "[]").ifBlank { "[]" },
+                trackedWorkMillis = obj.longVal("trackedWorkMillis", 0L),
+                partsCostTotal = obj.doubleVal("partsCostTotal", 0.0)
             )
         }
 
         return WorkshopSyncBundle(
             format = root.str("format", SYNC_BUNDLE_FORMAT).ifBlank { SYNC_BUNDLE_FORMAT },
-            schemaVersion = root.intVal("schemaVersion", 2),
+            schemaVersion = root.intVal("schemaVersion", 3),
             syncScope = root.str("syncScope", SyncScope.FULL.name),
             workshopName = root.str("workshopName", "ورشة الصيانة"),
             sourceDevice = root.str("sourceDevice", "جهاز آخر"),
@@ -331,6 +434,13 @@ object SyncBundleCodec {
             }
         }
 
+        val extraCount = bundle.customers.count { !it.isDeleted } +
+            bundle.vehicles.count { !it.isDeleted } +
+            bundle.inventoryParts.count { !it.isDeleted } +
+            bundle.servicePackages.count { !it.isDeleted } +
+            bundle.technicians.count { !it.isDeleted } +
+            bundle.expenses.count { !it.isDeleted }
+
         return SyncPreviewSummary(
             bundle = bundle,
             newAppointments = newAppts,
@@ -338,7 +448,8 @@ object SyncBundleCodec {
             newRepairOrders = newOrders,
             updatedRepairOrders = updatedOrders,
             skippedOlderOrSame = skipped,
-            channelLabel = channelLabel
+            channelLabel = channelLabel,
+            additionalRecordsCount = extraCount
         )
     }
 
@@ -402,7 +513,12 @@ object SyncBundleCodec {
         discountAmount = discountAmount,
         taxRatePercent = taxRatePercent,
         paidAmount = paidAmount,
-        paymentStatus = paymentStatus.name
+        paymentStatus = paymentStatus.name,
+        orderType = orderType.name,
+        dviJson = dviJson,
+        damageMarkersJson = damageMarkersJson,
+        trackedWorkMillis = trackedWorkMillis,
+        partsCostTotal = partsCostTotal
     )
 
     fun SyncRepairOrderDto.toEntity(): RepairOrderEntity = RepairOrderEntity(
@@ -433,17 +549,50 @@ object SyncBundleCodec {
         discountAmount = discountAmount,
         taxRatePercent = taxRatePercent,
         paidAmount = paidAmount,
-        paymentStatus = runCatching { PaymentStatus.valueOf(paymentStatus) }.getOrDefault(PaymentStatus.UNPAID)
+        paymentStatus = runCatching { PaymentStatus.valueOf(paymentStatus) }.getOrDefault(PaymentStatus.UNPAID),
+        orderType = runCatching { OrderType.valueOf(orderType) }.getOrDefault(OrderType.REPAIR_ORDER),
+        dviJson = dviJson,
+        damageMarkersJson = damageMarkersJson,
+        trackedWorkMillis = trackedWorkMillis,
+        partsCostTotal = partsCostTotal
+    )
+
+    fun CustomerEntity.toDto() = SyncCustomerDto(syncUuid, name, phone, notes, createdAt, updatedAt, isDeleted)
+    fun SyncCustomerDto.toEntity() = CustomerEntity(syncUuid = syncUuid, name = name, phone = phone, notes = notes, createdAt = createdAt, updatedAt = updatedAt, isDeleted = isDeleted)
+
+    fun VehicleEntity.toDto() = SyncVehicleDto(syncUuid, customerSyncUuid, makeModel, plateNumber, vinNumber, modelYear, lastMileageKm, notes, createdAt, updatedAt, isDeleted)
+    fun SyncVehicleDto.toEntity() = VehicleEntity(syncUuid = syncUuid, customerSyncUuid = customerSyncUuid, makeModel = makeModel, plateNumber = plateNumber, vinNumber = vinNumber, modelYear = modelYear, lastMileageKm = lastMileageKm, notes = notes, createdAt = createdAt, updatedAt = updatedAt, isDeleted = isDeleted)
+
+    fun InventoryPartEntity.toDto() = SyncInventoryPartDto(syncUuid, partNumber, name, brand, category, quantityOnHand, minStockLevel, costPrice, sellingPrice, supplierName, updatedAt, isDeleted)
+    fun SyncInventoryPartDto.toEntity() = InventoryPartEntity(syncUuid = syncUuid, partNumber = partNumber, name = name, brand = brand, category = category, quantityOnHand = quantityOnHand, minStockLevel = minStockLevel, costPrice = costPrice, sellingPrice = sellingPrice, supplierName = supplierName, updatedAt = updatedAt, isDeleted = isDeleted)
+
+    fun ServicePackageEntity.toDto() = SyncServicePackageDto(syncUuid, title, description, defaultLaborCost, itemsJson, updatedAt, isDeleted)
+    fun SyncServicePackageDto.toEntity() = ServicePackageEntity(syncUuid = syncUuid, title = title, description = description, defaultLaborCost = defaultLaborCost, itemsJson = itemsJson, updatedAt = updatedAt, isDeleted = isDeleted)
+
+    fun TechnicianEntity.toDto() = SyncTechnicianDto(syncUuid, name, specialty, phone, hourlyCost, isActive, updatedAt, isDeleted)
+    fun SyncTechnicianDto.toEntity() = TechnicianEntity(syncUuid = syncUuid, name = name, specialty = specialty, phone = phone, hourlyCost = hourlyCost, isActive = isActive, updatedAt = updatedAt, isDeleted = isDeleted)
+
+    fun ExpenseEntity.toDto() = SyncExpenseDto(syncUuid, title, category.name, amount, supplierOrNote, incurredAt, updatedAt, isDeleted)
+    fun SyncExpenseDto.toEntity() = ExpenseEntity(
+        syncUuid = syncUuid,
+        title = title,
+        category = runCatching { ExpenseCategory.valueOf(category) }.getOrDefault(ExpenseCategory.OTHER),
+        amount = amount,
+        supplierOrNote = supplierOrNote,
+        incurredAt = incurredAt,
+        updatedAt = updatedAt,
+        isDeleted = isDeleted
     )
 
     fun buildCsvReport(
         appointments: List<AppointmentEntity>,
         orders: List<RepairOrderEntity>,
-        currency: String
+        currency: String,
+        expenses: List<ExpenseEntity> = emptyList()
     ): String {
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.appendLine("النوع,الرمز,العميل,الجوال,المركبة,اللوحة,الحالة/المرحلة,الوصف,الإجمالي ($currency),المدفوع ($currency),حالة الدفع")
+        sb.appendLine("النوع,الرمز,العميل/البند,الجوال/الفئة,المركبة,اللوحة,الحالة/المرحلة,الوصف,الإجمالي ($currency),المدفوع ($currency),حالة الدفع")
         for (order in orders.filter { !it.isDeleted }) {
             val tasks = TaskItemsCodec.decode(order.partsJson)
             val totals = InvoiceCalculator.calculate(
@@ -455,7 +604,7 @@ object SyncBundleCodec {
             )
             sb.appendLine(
                 listOf(
-                    "أمر إصلاح",
+                    order.orderType.arabicLabel,
                     order.orderCode,
                     order.customerName,
                     order.customerPhone,
@@ -483,6 +632,23 @@ object SyncBundleCodec {
                     String.format(java.util.Locale.US, "%.2f", appt.estimatedCost),
                     "0.00",
                     "—"
+                ).joinToString(",") { escapeCsv(it) }
+            )
+        }
+        for (exp in expenses.filter { !it.isDeleted }) {
+            sb.appendLine(
+                listOf(
+                    "مصروف",
+                    exp.syncUuid.take(8),
+                    exp.title,
+                    exp.category.arabicLabel,
+                    "—",
+                    "—",
+                    "مسجل",
+                    exp.supplierOrNote,
+                    String.format(java.util.Locale.US, "-%.2f", exp.amount),
+                    String.format(java.util.Locale.US, "-%.2f", exp.amount),
+                    "مصروف"
                 ).joinToString(",") { escapeCsv(it) }
             )
         }

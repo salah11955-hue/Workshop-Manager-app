@@ -2,12 +2,17 @@ package com.example.data.local
 
 import androidx.room.TypeConverter
 import com.example.model.AppointmentStatus
+import com.example.model.DviCheckItem
+import com.example.model.ExpenseCategory
 import com.example.model.InspectionPhotoItem
+import com.example.model.OrderType
 import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
+import com.example.model.ServicePackageItemDto
 import com.example.model.SyncDirection
+import com.example.model.VehicleDamageMarker
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -28,6 +33,13 @@ class Converters {
         runCatching { RepairStage.valueOf(value) }.getOrDefault(RepairStage.INTAKE)
 
     @TypeConverter
+    fun fromOrderType(value: OrderType): String = value.name
+
+    @TypeConverter
+    fun toOrderType(value: String): OrderType =
+        runCatching { OrderType.valueOf(value) }.getOrDefault(OrderType.REPAIR_ORDER)
+
+    @TypeConverter
     fun fromRepairPriority(value: RepairPriority): String = value.name
 
     @TypeConverter
@@ -42,6 +54,13 @@ class Converters {
         runCatching { PaymentStatus.valueOf(value) }.getOrDefault(PaymentStatus.UNPAID)
 
     @TypeConverter
+    fun fromExpenseCategory(value: ExpenseCategory): String = value.name
+
+    @TypeConverter
+    fun toExpenseCategory(value: String): ExpenseCategory =
+        runCatching { ExpenseCategory.valueOf(value) }.getOrDefault(ExpenseCategory.OTHER)
+
+    @TypeConverter
     fun fromSyncDirection(value: SyncDirection): String = value.name
 
     @TypeConverter
@@ -49,13 +68,15 @@ class Converters {
         runCatching { SyncDirection.valueOf(value) }.getOrDefault(SyncDirection.EXPORT)
 }
 
-object TaskItemsCodec {
-    private val moshi: Moshi = Moshi.Builder()
+private object SharedMoshi {
+    val instance: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())
         .build()
+}
 
+object TaskItemsCodec {
     private val listType = Types.newParameterizedType(List::class.java, RepairTaskItem::class.java)
-    private val adapter = moshi.adapter<List<RepairTaskItem>>(listType)
+    private val adapter = SharedMoshi.instance.adapter<List<RepairTaskItem>>(listType).lenient()
 
     fun decode(json: String): List<RepairTaskItem> {
         if (json.isBlank()) return emptyList()
@@ -68,12 +89,8 @@ object TaskItemsCodec {
 }
 
 object PhotoItemsCodec {
-    private val moshi: Moshi = Moshi.Builder()
-        .addLast(KotlinJsonAdapterFactory())
-        .build()
-
     private val listType = Types.newParameterizedType(List::class.java, InspectionPhotoItem::class.java)
-    private val adapter = moshi.adapter<List<InspectionPhotoItem>>(listType)
+    private val adapter = SharedMoshi.instance.adapter<List<InspectionPhotoItem>>(listType).lenient()
 
     fun decode(json: String): List<InspectionPhotoItem> {
         if (json.isBlank()) return emptyList()
@@ -81,6 +98,48 @@ object PhotoItemsCodec {
     }
 
     fun encode(items: List<InspectionPhotoItem>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object DviItemsCodec {
+    private val listType = Types.newParameterizedType(List::class.java, DviCheckItem::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<DviCheckItem>>(listType).lenient()
+
+    fun decode(json: String): List<DviCheckItem> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<DviCheckItem>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object DamageMarkersCodec {
+    private val listType = Types.newParameterizedType(List::class.java, VehicleDamageMarker::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<VehicleDamageMarker>>(listType).lenient()
+
+    fun decode(json: String): List<VehicleDamageMarker> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<VehicleDamageMarker>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object PackageItemsCodec {
+    private val listType = Types.newParameterizedType(List::class.java, ServicePackageItemDto::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<ServicePackageItemDto>>(listType).lenient()
+
+    fun decode(json: String): List<ServicePackageItemDto> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<ServicePackageItemDto>): String {
         return runCatching { adapter.toJson(items) }.getOrDefault("[]")
     }
 }

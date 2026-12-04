@@ -28,16 +28,19 @@ import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -59,13 +62,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.CustomerEntity
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.data.local.TechnicianEntity
+import com.example.data.local.VehicleEntity
 import com.example.model.DistanceUnit
 import com.example.model.InvoiceCalculator
+import com.example.model.OrderType
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
+import com.example.model.UserRole
 import com.example.model.WorkshopBays
 import com.example.ui.WorkshopUiState
 import com.example.ui.components.EmptyWorkshopState
@@ -75,27 +83,37 @@ import com.example.ui.components.StagePipelineIndicator
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.paymentStatusColors
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.RacingOrange
+import com.example.ui.theme.StatusBlue
+import com.example.ui.theme.StatusBlueBg
+import com.example.ui.theme.StatusEmerald
+import com.example.ui.theme.StatusEmeraldBg
 import com.example.util.ArabicFormatters
+import com.example.util.VinDecoder
 
 @Composable
 fun RepairsScreen(
     uiState: WorkshopUiState,
     onSearchQueryChange: (String) -> Unit,
     onStageFilterChange: (RepairStage?) -> Unit,
+    onOrderTypeFilterChange: (OrderType) -> Unit,
     onNewRepairOrder: () -> Unit,
     onSelectOrder: (RepairOrderEntity) -> Unit,
     onAdvanceStage: (RepairOrderEntity) -> Unit,
+    onConvertEstimateToOrder: (RepairOrderEntity) -> Unit,
     onShareCustomerStatus: (RepairOrderEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val filtered = remember(
-        uiState.repairOrders,
-        uiState.repairSearchQuery,
-        uiState.repairStageFilter
-    ) {
+    val activeType = uiState.repairOrderTypeFilter
+    val typeOrders = remember(uiState.repairOrders, activeType) {
+        uiState.repairOrders.filter { it.orderType == activeType }
+    }
+    val filtered = remember(typeOrders, uiState.repairSearchQuery, uiState.repairStageFilter, activeType) {
         val q = uiState.repairSearchQuery.trim().lowercase()
-        uiState.repairOrders.filter { order ->
-            val matchesStage = uiState.repairStageFilter == null || order.stage == uiState.repairStageFilter
+        typeOrders.filter { order ->
+            val matchesStage = activeType == OrderType.ESTIMATE ||
+                uiState.repairStageFilter == null ||
+                order.stage == uiState.repairStageFilter
             val matchesQuery = q.isBlank() ||
                 order.orderCode.lowercase().contains(q) ||
                 order.customerName.lowercase().contains(q) ||
@@ -107,6 +125,7 @@ fun RepairsScreen(
             matchesStage && matchesQuery
         }
     }
+    val showFinancials = uiState.settings.activeRole != UserRole.TECHNICIAN
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -115,25 +134,39 @@ fun RepairsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Orders vs Estimates Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OrderType.entries.forEach { type ->
+                    val count = uiState.repairOrders.count { it.orderType == type }
+                    FilterChip(
+                        selected = activeType == type,
+                        onClick = { onOrderTypeFilterChange(type) },
+                        label = { Text("${type.arabicLabel} ($count)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.secondary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("order_type_${type.name}")
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = uiState.repairSearchQuery,
                 onValueChange = onSearchQueryChange,
                 placeholder = { Text("ابحث برقم الأمر، اللوحة، الشاسيه، الفني...") },
                 leadingIcon = {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = stringResource(R.string.cd_search),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.cd_search), tint = MaterialTheme.colorScheme.primary)
                 },
                 trailingIcon = {
                     if (uiState.repairSearchQuery.isNotEmpty()) {
                         IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_close),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -144,28 +177,30 @@ fun RepairsScreen(
                     .testTag("repair_search_input")
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = uiState.repairStageFilter == null,
-                    onClick = { onStageFilterChange(null) },
-                    label = { Text("الكل (${uiState.repairOrders.size})") },
-                    modifier = Modifier.testTag("repair_filter_all")
-                )
-                RepairStage.entries.forEach { stage ->
-                    val count = uiState.repairOrders.count { it.stage == stage }
+            if (activeType == OrderType.REPAIR_ORDER) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
-                        selected = uiState.repairStageFilter == stage,
-                        onClick = {
-                            onStageFilterChange(if (uiState.repairStageFilter == stage) null else stage)
-                        },
-                        label = { Text("${stage.shortLabel} ($count)") },
-                        modifier = Modifier.testTag("repair_filter_${stage.name}")
+                        selected = uiState.repairStageFilter == null,
+                        onClick = { onStageFilterChange(null) },
+                        label = { Text("الكل (${typeOrders.size})") },
+                        modifier = Modifier.testTag("repair_filter_all")
                     )
+                    RepairStage.entries.forEach { stage ->
+                        val count = typeOrders.count { it.stage == stage }
+                        FilterChip(
+                            selected = uiState.repairStageFilter == stage,
+                            onClick = {
+                                onStageFilterChange(if (uiState.repairStageFilter == stage) null else stage)
+                            },
+                            label = { Text("${stage.shortLabel} ($count)") },
+                            modifier = Modifier.testTag("repair_filter_${stage.name}")
+                        )
+                    }
                 }
             }
         }
@@ -178,9 +213,9 @@ fun RepairsScreen(
                 contentAlignment = Alignment.TopCenter
             ) {
                 EmptyWorkshopState(
-                    title = stringResource(R.string.empty_repairs_title),
-                    description = stringResource(R.string.empty_repairs_desc),
-                    primaryActionLabel = stringResource(R.string.action_new_repair),
+                    title = if (activeType == OrderType.ESTIMATE) "لا توجد عروض أسعار مفتوحة" else stringResource(R.string.empty_repairs_title),
+                    description = if (activeType == OrderType.ESTIMATE) "أنشئ عرض سعر / كشف مبدئي للعميل وحوّله لأمر إصلاح بعد الموافقة" else stringResource(R.string.empty_repairs_desc),
+                    primaryActionLabel = if (activeType == OrderType.ESTIMATE) "إنشاء عرض سعر" else stringResource(R.string.action_new_repair),
                     onPrimaryAction = onNewRepairOrder,
                     icon = Icons.Rounded.Build
                 )
@@ -195,9 +230,11 @@ fun RepairsScreen(
                     RepairOrderCard(
                         order = order,
                         currency = uiState.settings.currencyLabel,
+                        showFinancials = showFinancials,
                         nowMillis = uiState.nowMillis,
                         onClick = { onSelectOrder(order) },
                         onAdvance = { onAdvanceStage(order) },
+                        onConvertEstimate = { onConvertEstimateToOrder(order) },
                         onShareStatus = { onShareCustomerStatus(order) }
                     )
                 }
@@ -210,9 +247,11 @@ fun RepairsScreen(
 private fun RepairOrderCard(
     order: RepairOrderEntity,
     currency: String,
+    showFinancials: Boolean,
     nowMillis: Long,
     onClick: () -> Unit,
     onAdvance: () -> Unit,
+    onConvertEstimate: () -> Unit,
     onShareStatus: () -> Unit
 ) {
     val tasks = remember(order.partsJson) { TaskItemsCodec.decode(order.partsJson) }
@@ -229,20 +268,23 @@ private fun RepairOrderCard(
     }
     val (payFg, payBg) = paymentStatusColors(totals.computedPaymentStatus)
     val nextStage = order.stage.nextStage()
+    val totalTimerMillis = order.trackedWorkMillis +
+        (order.activeTimerStartedAt?.let { (nowMillis - it).coerceAtLeast(0L) } ?: 0L)
+    val timerRunning = order.activeTimerStartedAt != null
 
     Card(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+        border = BorderStroke(
+            1.dp,
+            if (timerRunning) StatusEmerald.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("repair_card_${order.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -258,30 +300,25 @@ private fun RepairOrderCard(
                     ) {
                         Text(
                             text = order.orderCode,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    PriorityBadge(order.priority)
-                    StatusBadgePill(
-                        label = totals.computedPaymentStatus.arabicLabel,
-                        fgColor = payFg,
-                        bgColor = payBg
-                    )
+                    if (order.orderType == OrderType.ESTIMATE) {
+                        StatusBadgePill(label = "عرض سعر", fgColor = StatusBlue, bgColor = StatusBlueBg)
+                    } else {
+                        PriorityBadge(order.priority)
+                        if (showFinancials) {
+                            StatusBadgePill(label = totals.computedPaymentStatus.arabicLabel, fgColor = payFg, bgColor = payBg)
+                        }
+                    }
                 }
                 LicensePlateBadge(order.plateNumber)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = order.vehicleMakeModel,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Text(order.vehicleMakeModel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
                     text = "${order.customerName} • ${order.issueSummary}",
                     style = MaterialTheme.typography.bodySmall,
@@ -296,16 +333,8 @@ private fun RepairOrderCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Engineering,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Engineering, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         text = buildString {
                             append(order.bayNumber.ifBlank { "الورشة" })
@@ -318,39 +347,37 @@ private fun RepairOrderCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (photos.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (totalTimerMillis > 0L) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(
-                                Icons.Rounded.PhotoCamera,
+                                Icons.Rounded.Timer,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.secondary
+                                tint = if (timerRunning) StatusEmerald else MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = photos.size.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
+                                text = formatTimerDuration(totalTimerMillis),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = if (timerRunning) StatusEmerald else MaterialTheme.colorScheme.secondary
                             )
                         }
                     }
+                    if (photos.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                            Text(photos.size.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        }
+                    }
                     if (tasks.isNotEmpty()) {
-                        Text(
-                            text = "المهام: $doneCount/${tasks.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Text("المهام: $doneCount/${tasks.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
 
-            StagePipelineIndicator(currentStage = order.stage)
+            if (order.orderType == OrderType.REPAIR_ORDER) {
+                StagePipelineIndicator(currentStage = order.stage)
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
@@ -360,44 +387,34 @@ private fun RepairOrderCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.HourglassTop,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.HourglassTop, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(ArabicFormatters.formatRelativeElapsed(order.stageUpdatedAt, nowMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (showFinancials) {
                         Text(
-                            text = ArabicFormatters.formatRelativeElapsed(order.stageUpdatedAt, nowMillis),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "الإجمالي: ${ArabicFormatters.formatCurrency(totals.grandTotal, currency)}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Text(
-                        text = "الإجمالي: ${ArabicFormatters.formatCurrency(totals.grandTotal, currency)}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onShareStatus,
-                        modifier = Modifier.testTag("share_repair_status_${order.id}")
-                    ) {
-                        Icon(
-                            Icons.Rounded.Share,
-                            contentDescription = stringResource(R.string.action_share_customer_status),
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onShareStatus, modifier = Modifier.testTag("share_repair_status_${order.id}")) {
+                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share_customer_status), tint = MaterialTheme.colorScheme.secondary)
                     }
-                    if (nextStage != null) {
+                    if (order.orderType == OrderType.ESTIMATE) {
+                        FilledTonalButton(
+                            onClick = onConvertEstimate,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("convert_estimate_${order.id}")
+                        ) {
+                            Text("اعتماد كأمر", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    } else if (nextStage != null) {
                         FilledTonalButton(
                             onClick = onAdvance,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -405,33 +422,17 @@ private fun RepairOrderCard(
                         ) {
                             Text(nextStage.shortLabel, style = MaterialTheme.typography.labelLarge)
                             Spacer(Modifier.width(4.dp))
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     } else {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
+                        Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.tertiary
-                                )
-                                Text(
-                                    "مكتمل",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.tertiary)
+                                Text("مكتمل", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
                             }
                         }
                     }
@@ -444,9 +445,14 @@ private fun RepairOrderCard(
 @Composable
 fun CreateRepairOrderDialog(
     distanceUnit: DistanceUnit = DistanceUnit.KM,
+    initialOrderType: OrderType = OrderType.REPAIR_ORDER,
+    customers: List<CustomerEntity> = emptyList(),
+    vehicles: List<VehicleEntity> = emptyList(),
+    technicians: List<TechnicianEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (RepairOrderEntity) -> Unit
 ) {
+    var orderType by rememberSaveable { mutableStateOf(initialOrderType) }
     var customerName by rememberSaveable { mutableStateOf("") }
     var customerPhone by rememberSaveable { mutableStateOf("") }
     var vehicleMakeModel by rememberSaveable { mutableStateOf("") }
@@ -460,13 +466,14 @@ fun CreateRepairOrderDialog(
     var isUrgent by rememberSaveable { mutableStateOf(false) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val decodedVin = remember(vinNumber) { VinDecoder.decode(vinNumber) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            dismissOnClickOutside = false,
-            dismissOnBackPress = true
-        ),
-        title = { Text("فتح أمر إصلاح جديد") },
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+        title = {
+            Text(if (orderType == OrderType.ESTIMATE) "إنشاء عرض سعر / كشف" else "فتح أمر إصلاح جديد")
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -474,14 +481,52 @@ fun CreateRepairOrderDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OrderType.entries.forEach { t ->
+                        FilterChip(
+                            selected = orderType == t,
+                            onClick = { orderType = t },
+                            label = { Text(t.badgeLabel) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (customers.isNotEmpty()) {
+                    Text("اختيار سريع من العملاء المسجلين:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        customers.take(10).forEach { cust ->
+                            OutlinedButton(
+                                onClick = {
+                                    customerName = cust.name
+                                    customerPhone = cust.phone
+                                    vehicles.firstOrNull { it.customerSyncUuid == cust.syncUuid }?.let { v ->
+                                        vehicleMakeModel = v.makeModel
+                                        plateNumber = v.plateNumber
+                                        vinNumber = v.vinNumber
+                                        if (v.lastMileageKm > 0) mileageText = v.lastMileageKm.toString()
+                                    }
+                                    validationError = null
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(cust.name, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = customerName,
                     onValueChange = { customerName = it; validationError = null },
                     label = { Text("اسم العميل *") },
                     singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("repair_customer_input")
+                    modifier = Modifier.fillMaxWidth().testTag("repair_customer_input")
                 )
                 OutlinedTextField(
                     value = customerPhone,
@@ -491,34 +536,16 @@ fun CreateRepairOrderDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = vehicleMakeModel,
-                        onValueChange = { vehicleMakeModel = it; validationError = null },
-                        label = { Text("السيارة والموديل *") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .testTag("repair_vehicle_input")
-                    )
-                    OutlinedTextField(
-                        value = plateNumber,
-                        onValueChange = { plateNumber = it },
-                        label = { Text("اللوحة") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = vinNumber,
-                        onValueChange = { vinNumber = it },
+                        onValueChange = { input ->
+                            vinNumber = input.uppercase()
+                            val d = VinDecoder.decode(input)
+                            if (d != null && vehicleMakeModel.isBlank()) {
+                                vehicleMakeModel = d.summaryLabel
+                            }
+                        },
                         label = { Text("الشاسيه VIN") },
                         singleLine = true,
                         modifier = Modifier.weight(1.3f)
@@ -532,23 +559,54 @@ fun CreateRepairOrderDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                if (decodedVin != null) {
+                    StatusBadgePill(
+                        label = "VIN: ${decodedVin.summaryLabel} • ${decodedVin.regionArabic}",
+                        fgColor = StatusEmerald,
+                        bgColor = StatusEmeraldBg
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = vehicleMakeModel,
+                        onValueChange = { vehicleMakeModel = it; validationError = null },
+                        label = { Text("السيارة والموديل *") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.3f).testTag("repair_vehicle_input")
+                    )
+                    OutlinedTextField(
+                        value = plateNumber,
+                        onValueChange = { plateNumber = it },
+                        label = { Text("اللوحة") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
                 Text("موقع العمل (الرافعة):", style = MaterialTheme.typography.labelMedium)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     WorkshopBays.standardBays.forEach { bay ->
-                        FilterChip(
-                            selected = bayNumber == bay,
-                            onClick = { bayNumber = bay },
-                            label = { Text(bay) }
-                        )
+                        FilterChip(selected = bayNumber == bay, onClick = { bayNumber = bay }, label = { Text(bay) })
                     }
                 }
 
+                if (technicians.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        technicians.forEach { tech ->
+                            FilterChip(
+                                selected = technicianName == tech.name,
+                                onClick = { technicianName = tech.name },
+                                label = { Text(tech.name) }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = technicianName,
                     onValueChange = { technicianName = it },
@@ -561,9 +619,7 @@ fun CreateRepairOrderDialog(
                     onValueChange = { issueSummary = it; validationError = null },
                     label = { Text("وصف العطل أو الصيانة *") },
                     maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("repair_issue_input")
+                    modifier = Modifier.fillMaxWidth().testTag("repair_issue_input")
                 )
                 OutlinedTextField(
                     value = laborCost,
@@ -583,11 +639,7 @@ fun CreateRepairOrderDialog(
                 }
 
                 if (validationError != null) {
-                    Text(
-                        text = validationError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
         },
@@ -599,31 +651,38 @@ fun CreateRepairOrderDialog(
                         return@Button
                     }
                     val km = mileageText.toIntOrNull() ?: 0
-                    val order = RepairOrderEntity(
-                        orderCode = "",
-                        customerName = customerName.trim(),
-                        customerPhone = customerPhone.trim(),
-                        vehicleMakeModel = vehicleMakeModel.trim(),
-                        plateNumber = plateNumber.trim(),
-                        vinNumber = vinNumber.trim(),
-                        mileageKm = km,
-                        nextServiceKm = if (km > 0) km + distanceUnit.defaultServiceInterval else 0,
-                        bayNumber = bayNumber,
-                        technicianName = technicianName.trim(),
-                        stage = RepairStage.INTAKE,
-                        priority = if (isUrgent) RepairPriority.URGENT else RepairPriority.NORMAL,
-                        issueSummary = issueSummary.trim(),
-                        laborCost = laborCost.toDoubleOrNull() ?: 0.0
+                    onSave(
+                        RepairOrderEntity(
+                            orderCode = "",
+                            orderType = orderType,
+                            customerName = customerName.trim(),
+                            customerPhone = customerPhone.trim(),
+                            vehicleMakeModel = vehicleMakeModel.trim(),
+                            plateNumber = plateNumber.trim(),
+                            vinNumber = vinNumber.trim().uppercase(),
+                            mileageKm = km,
+                            nextServiceKm = if (km > 0) km + distanceUnit.defaultServiceInterval else 0,
+                            bayNumber = bayNumber,
+                            technicianName = technicianName.trim(),
+                            stage = if (orderType == OrderType.ESTIMATE) RepairStage.DIAGNOSIS else RepairStage.INTAKE,
+                            priority = if (isUrgent) RepairPriority.URGENT else RepairPriority.NORMAL,
+                            issueSummary = issueSummary.trim(),
+                            laborCost = laborCost.toDoubleOrNull() ?: 0.0
+                        )
                     )
-                    onSave(order)
                 },
                 modifier = Modifier.testTag("save_new_repair_btn")
             ) {
-                Text("إنشاء أمر الإصلاح")
+                Text(if (orderType == OrderType.ESTIMATE) "حفظ عرض السعر" else "إنشاء أمر الإصلاح")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
     )
+}
+
+internal fun formatTimerDuration(millis: Long): String {
+    val totalMinutes = (millis / 60_000L).coerceAtLeast(0L)
+    val hours = totalMinutes / 60L
+    val mins = totalMinutes % 60L
+    return String.format(java.util.Locale.US, "%02d:%02d", hours, mins)
 }

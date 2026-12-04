@@ -374,6 +374,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                     viewModel.convertAppointmentToRepair(it)
                                     currentTab = WorkshopTab.REPAIRS
                                 },
+                                onShareReminder = { viewModel.shareMaintenanceReminder(it) },
                                 onQuickShareSync = { viewModel.shareSyncViaQuickShareOrBluetooth() },
                                 onLoadDemoData = { viewModel.loadDemoData() },
                                 modifier = contentModifier
@@ -384,6 +385,19 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 uiState = uiState,
                                 onVehicleQueryChange = { viewModel.setVehicleQuery(it) },
                                 onOpenRepairOrder = { selectedRepairOrderId = it.id },
+                                onSaveCustomer = { viewModel.saveCustomer(it) },
+                                onDeleteCustomer = { viewModel.deleteCustomer(it) },
+                                onSaveVehicle = { viewModel.saveVehicle(it) },
+                                onSavePart = { viewModel.saveInventoryPart(it) },
+                                onAdjustStock = { uuid, delta -> viewModel.adjustInventoryStock(uuid, delta) },
+                                onDeletePart = { viewModel.deleteInventoryPart(it) },
+                                onSavePackage = { viewModel.saveServicePackage(it) },
+                                onDeletePackage = { viewModel.deleteServicePackage(it) },
+                                onSeedDefaults = { viewModel.seedHyundaiFordDefaults() },
+                                onSaveTechnician = { viewModel.saveTechnician(it) },
+                                onDeleteTechnician = { viewModel.deleteTechnician(it) },
+                                onSaveExpense = { viewModel.saveExpense(it) },
+                                onDeleteExpense = { viewModel.deleteExpense(it) },
                                 modifier = contentModifier
                             )
                         }
@@ -416,9 +430,11 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 uiState = uiState,
                                 onSearchQueryChange = { viewModel.setRepairQuery(it) },
                                 onStageFilterChange = { viewModel.setRepairFilter(it) },
+                                onOrderTypeFilterChange = { viewModel.setOrderTypeFilter(it) },
                                 onNewRepairOrder = { showNewRepairDialog = true },
                                 onSelectOrder = { selectedRepairOrderId = it.id },
                                 onAdvanceStage = { viewModel.advanceRepairStage(it) },
+                                onConvertEstimateToOrder = { viewModel.convertEstimateToOrder(it) },
                                 onShareCustomerStatus = { viewModel.shareCustomerStatus(it) },
                                 modifier = contentModifier
                             )
@@ -439,6 +455,8 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                     createCsvLauncher.launch(WorkshopSyncManager.suggestedCsvFileName())
                                 },
                                 onSaveSettings = { viewModel.updateSettings(it) },
+                                onSwitchRole = { role, pin -> viewModel.switchRole(role, pin) },
+                                onSaveAdminPin = { viewModel.saveAdminPin(it) },
                                 onLoadDemoData = { viewModel.loadDemoData() },
                                 onClearSyncLogs = { viewModel.clearSyncLogs() },
                                 modifier = contentModifier
@@ -464,6 +482,10 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
     if (showNewRepairDialog) {
         CreateRepairOrderDialog(
             distanceUnit = uiState.settings.distanceUnit,
+            initialOrderType = uiState.repairOrderTypeFilter,
+            customers = uiState.customers,
+            vehicles = uiState.vehicles,
+            technicians = uiState.technicians,
             onDismiss = { showNewRepairDialog = false },
             onSave = { order ->
                 viewModel.saveRepairOrder(order)
@@ -477,12 +499,23 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             order = selectedRepairOrder,
             currency = uiState.settings.currencyLabel,
             distanceUnit = uiState.settings.distanceUnit,
+            activeRole = uiState.settings.activeRole,
+            inventoryParts = uiState.inventoryParts,
+            servicePackages = uiState.servicePackages,
             nowMillis = uiState.nowMillis,
             vehicleVisitCount = selectedVehicleVisitCount,
             onDismiss = { selectedRepairOrderId = null },
             onSetStage = { stage -> viewModel.setRepairStage(selectedRepairOrder, stage) },
+            onToggleWorkTimer = { viewModel.toggleWorkTimer(selectedRepairOrder) },
+            onConvertEstimateToOrder = { viewModel.convertEstimateToOrder(selectedRepairOrder) },
             onToggleTask = { taskId -> viewModel.toggleTaskDone(selectedRepairOrder, taskId) },
             onAddTask = { title, cost -> viewModel.addTaskItem(selectedRepairOrder, title, cost) },
+            onAddInventoryPart = { part, qty ->
+                viewModel.addInventoryPartToOrder(selectedRepairOrder, part, qty)
+            },
+            onApplyServicePackage = { pkg ->
+                viewModel.applyServicePackage(selectedRepairOrder, pkg)
+            },
             onRemoveTask = { taskId -> viewModel.removeTaskItem(selectedRepairOrder, taskId) },
             onAttachPhotos = { uris, phase ->
                 viewModel.attachInspectionPhotos(selectedRepairOrder, uris, phase)
@@ -490,6 +523,10 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             onRemovePhoto = { photoId ->
                 viewModel.removeInspectionPhoto(selectedRepairOrder, photoId)
             },
+            onSaveDviAndDamage = { items, markers ->
+                viewModel.saveDviAndDamage(selectedRepairOrder, items, markers)
+            },
+            onGenerateDviPdf = { viewModel.generateAndShareDviPdf(selectedRepairOrder) },
             onSaveBillingAndDetails = { notes, labor, discount, tax, paid, vin, mileage, nextKm, warranty ->
                 viewModel.updateOrderBillingAndDetails(
                     order = selectedRepairOrder,

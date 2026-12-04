@@ -71,13 +71,197 @@ interface RepairOrderDao {
     suspend fun replaceAllData(
         appointments: List<AppointmentEntity>,
         repairOrders: List<RepairOrderEntity>,
-        appointmentDao: AppointmentDao
+        customers: List<CustomerEntity>,
+        vehicles: List<VehicleEntity>,
+        inventoryParts: List<InventoryPartEntity>,
+        servicePackages: List<ServicePackageEntity>,
+        technicians: List<TechnicianEntity>,
+        expenses: List<ExpenseEntity>,
+        appointmentDao: AppointmentDao,
+        customerDao: CustomerDao,
+        vehicleDao: VehicleDao,
+        inventoryPartDao: InventoryPartDao,
+        servicePackageDao: ServicePackageDao,
+        technicianDao: TechnicianDao,
+        expenseDao: ExpenseDao
     ) {
         appointmentDao.deleteAllHard()
         deleteAllHard()
+        customerDao.deleteAllHard()
+        vehicleDao.deleteAllHard()
+        inventoryPartDao.deleteAllHard()
+        servicePackageDao.deleteAllHard()
+        technicianDao.deleteAllHard()
+        expenseDao.deleteAllHard()
+
         if (appointments.isNotEmpty()) appointmentDao.insertAll(appointments)
         if (repairOrders.isNotEmpty()) insertAll(repairOrders)
+        if (customers.isNotEmpty()) customerDao.insertAll(customers)
+        if (vehicles.isNotEmpty()) vehicleDao.insertAll(vehicles)
+        if (inventoryParts.isNotEmpty()) inventoryPartDao.insertAll(inventoryParts)
+        if (servicePackages.isNotEmpty()) servicePackageDao.insertAll(servicePackages)
+        if (technicians.isNotEmpty()) technicianDao.insertAll(technicians)
+        if (expenses.isNotEmpty()) expenseDao.insertAll(expenses)
     }
+}
+
+@Dao
+interface CustomerDao {
+    @Query("SELECT * FROM customers WHERE isDeleted = 0 ORDER BY updatedAt DESC")
+    fun observeActiveCustomers(): Flow<List<CustomerEntity>>
+
+    @Query("SELECT * FROM customers")
+    suspend fun getAllIncludingDeleted(): List<CustomerEntity>
+
+    @Query("SELECT * FROM customers WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): CustomerEntity?
+
+    @Query("SELECT * FROM customers WHERE isDeleted = 0 AND phone = :phone LIMIT 1")
+    suspend fun findByPhone(phone: String): CustomerEntity?
+
+    @Query("SELECT * FROM customers WHERE isDeleted = 0 AND name = :name LIMIT 1")
+    suspend fun findByName(name: String): CustomerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: CustomerEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<CustomerEntity>)
+
+    @Query("UPDATE customers SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM customers")
+    suspend fun deleteAllHard()
+}
+
+@Dao
+interface VehicleDao {
+    @Query("SELECT * FROM vehicles WHERE isDeleted = 0 ORDER BY updatedAt DESC")
+    fun observeActiveVehicles(): Flow<List<VehicleEntity>>
+
+    @Query("SELECT * FROM vehicles")
+    suspend fun getAllIncludingDeleted(): List<VehicleEntity>
+
+    @Query("SELECT * FROM vehicles WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): VehicleEntity?
+
+    @Query("SELECT * FROM vehicles WHERE isDeleted = 0 AND vinNumber != '' AND UPPER(vinNumber) = UPPER(:vin) LIMIT 1")
+    suspend fun findByVin(vin: String): VehicleEntity?
+
+    @Query("SELECT * FROM vehicles WHERE isDeleted = 0 AND plateNumber != '' AND REPLACE(UPPER(plateNumber), ' ', '') = :normalizedPlate LIMIT 1")
+    suspend fun findByNormalizedPlate(normalizedPlate: String): VehicleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: VehicleEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<VehicleEntity>)
+
+    @Query("UPDATE vehicles SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM vehicles")
+    suspend fun deleteAllHard()
+}
+
+@Dao
+interface InventoryPartDao {
+    @Query("SELECT * FROM inventory_parts WHERE isDeleted = 0 ORDER BY name ASC")
+    fun observeActiveParts(): Flow<List<InventoryPartEntity>>
+
+    @Query("SELECT * FROM inventory_parts")
+    suspend fun getAllIncludingDeleted(): List<InventoryPartEntity>
+
+    @Query("SELECT * FROM inventory_parts WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): InventoryPartEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: InventoryPartEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<InventoryPartEntity>)
+
+    @Query("UPDATE inventory_parts SET quantityOnHand = MAX(0, quantityOnHand + :delta), updatedAt = :now WHERE syncUuid = :uuid")
+    suspend fun adjustStock(uuid: String, delta: Int, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE inventory_parts SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM inventory_parts")
+    suspend fun deleteAllHard()
+}
+
+@Dao
+interface ServicePackageDao {
+    @Query("SELECT * FROM service_packages WHERE isDeleted = 0 ORDER BY title ASC")
+    fun observeActivePackages(): Flow<List<ServicePackageEntity>>
+
+    @Query("SELECT * FROM service_packages")
+    suspend fun getAllIncludingDeleted(): List<ServicePackageEntity>
+
+    @Query("SELECT * FROM service_packages WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): ServicePackageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: ServicePackageEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<ServicePackageEntity>)
+
+    @Query("UPDATE service_packages SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM service_packages")
+    suspend fun deleteAllHard()
+}
+
+@Dao
+interface TechnicianDao {
+    @Query("SELECT * FROM technicians WHERE isDeleted = 0 ORDER BY name ASC")
+    fun observeActiveTechnicians(): Flow<List<TechnicianEntity>>
+
+    @Query("SELECT * FROM technicians")
+    suspend fun getAllIncludingDeleted(): List<TechnicianEntity>
+
+    @Query("SELECT * FROM technicians WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): TechnicianEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: TechnicianEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<TechnicianEntity>)
+
+    @Query("UPDATE technicians SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM technicians")
+    suspend fun deleteAllHard()
+}
+
+@Dao
+interface ExpenseDao {
+    @Query("SELECT * FROM expenses WHERE isDeleted = 0 ORDER BY incurredAt DESC")
+    fun observeActiveExpenses(): Flow<List<ExpenseEntity>>
+
+    @Query("SELECT * FROM expenses")
+    suspend fun getAllIncludingDeleted(): List<ExpenseEntity>
+
+    @Query("SELECT * FROM expenses WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): ExpenseEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: ExpenseEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<ExpenseEntity>)
+
+    @Query("UPDATE expenses SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM expenses")
+    suspend fun deleteAllHard()
 }
 
 @Dao

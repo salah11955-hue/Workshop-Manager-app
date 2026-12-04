@@ -90,6 +90,8 @@ fun SyncAndSettingsScreen(
     onSaveBackupFile: () -> Unit,
     onExportCsvReport: () -> Unit,
     onSaveSettings: (WorkshopSettings) -> Unit,
+    onSwitchRole: (com.example.model.UserRole, String) -> Unit,
+    onSaveAdminPin: (String) -> Unit,
     onLoadDemoData: () -> Unit,
     onClearSyncLogs: () -> Unit,
     modifier: Modifier = Modifier
@@ -113,6 +115,9 @@ fun SyncAndSettingsScreen(
     var distanceUnit by rememberSaveable(uiState.settings.distanceUnit) {
         mutableStateOf(uiState.settings.distanceUnit)
     }
+    var pinInput by rememberSaveable { mutableStateOf("") }
+    var showPinPromptForAdmin by rememberSaveable { mutableStateOf(false) }
+    var unlockAttemptPin by rememberSaveable { mutableStateOf("") }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -275,12 +280,12 @@ fun SyncAndSettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "المواعيد: ${uiState.appointments.size}",
+                                        text = "المواعيد: ${uiState.appointments.size} • العملاء: ${uiState.customers.size}",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "الإصلاحات: ${uiState.repairOrders.size}",
+                                        text = "الأوامر: ${uiState.repairOrders.size} • القطع: ${uiState.inventoryParts.size}",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = Color.White
                                     )
@@ -359,6 +364,85 @@ fun SyncAndSettingsScreen(
                             Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.action_import_sync))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local Role & PIN Lock Card
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "الصلاحيات وقفل الإدارة المحلي",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = uiState.settings.activeRole.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.model.UserRole.entries.forEach { role ->
+                            FilterChip(
+                                selected = uiState.settings.activeRole == role,
+                                onClick = {
+                                    if (role == com.example.model.UserRole.ADMIN &&
+                                        uiState.settings.activeRole != com.example.model.UserRole.ADMIN &&
+                                        uiState.settings.adminPin.isNotBlank()
+                                    ) {
+                                        unlockAttemptPin = ""
+                                        showPinPromptForAdmin = true
+                                    } else {
+                                        onSwitchRole(role, "")
+                                    }
+                                },
+                                label = { Text(role.arabicLabel.substringBefore(" (")) },
+                                modifier = Modifier.testTag("role_chip_${role.name}")
+                            )
+                        }
+                    }
+
+                    if (uiState.settings.activeRole == com.example.model.UserRole.ADMIN) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = pinInput,
+                                onValueChange = { pinInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                label = {
+                                    Text(
+                                        if (uiState.settings.adminPin.isBlank()) "تعيين رمز PIN للإدارة (أرقام)"
+                                        else "رمز PIN مفعّل • أدخل رمزاً جديداً للتغيير"
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = {
+                                onSaveAdminPin(pinInput)
+                                pinInput = ""
+                            }) {
+                                Text(if (pinInput.isBlank() && uiState.settings.adminPin.isNotBlank()) "إلغاء القفل" else "حفظ PIN")
+                            }
                         }
                     }
                 }
@@ -547,6 +631,35 @@ fun SyncAndSettingsScreen(
                 SyncLogCard(log = log)
             }
         }
+    }
+
+    if (showPinPromptForAdmin) {
+        AlertDialog(
+            onDismissRequest = { showPinPromptForAdmin = false },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+            title = { Text("رمز PIN للإدارة") },
+            text = {
+                OutlinedTextField(
+                    value = unlockAttemptPin,
+                    onValueChange = { unlockAttemptPin = it.filter { ch -> ch.isDigit() }.take(6) },
+                    label = { Text("أدخل رمز الإدارة") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSwitchRole(com.example.model.UserRole.ADMIN, unlockAttemptPin)
+                    showPinPromptForAdmin = false
+                }) {
+                    Text("تأكيد")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinPromptForAdmin = false }) { Text("إلغاء") }
+            }
+        )
     }
 }
 

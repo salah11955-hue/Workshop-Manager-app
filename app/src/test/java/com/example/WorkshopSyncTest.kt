@@ -240,4 +240,107 @@ class WorkshopSyncTest {
         assertTrue(csv.contains("سلطان"))
         assertTrue(csv.contains("345.00"))
     }
+
+    @Test
+    fun syncBundleV3_preservesInventoryCrmExpensesEstimatesAndDvi() {
+        val partDto = com.example.data.local.InventoryPartEntity(
+            syncUuid = "part-1",
+            partNumber = "FL-500S",
+            name = "فلتر زيت موتركرافت",
+            brand = "Motorcraft",
+            quantityOnHand = 12,
+            minStockLevel = 4,
+            costPrice = 28.0,
+            sellingPrice = 55.0
+        ).toDto()
+        val custDto = com.example.data.local.CustomerEntity(
+            syncUuid = "cust-1",
+            name = "ماجد الحربي",
+            phone = "0559998877"
+        ).toDto()
+        val expDto = com.example.data.local.ExpenseEntity(
+            syncUuid = "exp-1",
+            title = "شراء فلاتر",
+            category = com.example.model.ExpenseCategory.PARTS_PURCHASE,
+            amount = 450.0
+        ).toDto()
+        val estOrder = RepairOrderEntity(
+            syncUuid = "est-1",
+            orderCode = "EST-201",
+            orderType = com.example.model.OrderType.ESTIMATE,
+            customerName = "ماجد الحربي",
+            customerPhone = "0559998877",
+            vehicleMakeModel = "فورد توروس 2023",
+            plateNumber = "ح س 2023",
+            issueSummary = "صيانة 60 ألف",
+            partsJson = TaskItemsCodec.encode(
+                listOf(
+                    RepairTaskItem("t1", "فلتر زيت", cost = 55.0, isDone = false, inventoryPartUuid = "part-1", quantity = 2, unitCostBasis = 28.0)
+                )
+            ),
+            dviJson = com.example.data.local.DviItemsCodec.encode(
+                listOf(com.example.model.DviCheckItem("dvi_oil", "المحرك", "زيت المحرك", com.example.model.DviCondition.URGENT, "ناقص"))
+            ),
+            damageMarkersJson = com.example.data.local.DamageMarkersCodec.encode(
+                listOf(com.example.model.VehicleDamageMarker("dmg1", "front_bumper", "الصدام الأمامي", com.example.model.DamageSeverity.SCRATCH, "خدش خفيف"))
+            ),
+            trackedWorkMillis = 90_000L,
+            partsCostTotal = 56.0
+        ).toDto()
+
+        val bundle = WorkshopSyncBundle(
+            workshopName = "خبراء هونداي وفورد",
+            appointments = emptyList(),
+            repairOrders = listOf(estOrder),
+            customers = listOf(custDto),
+            inventoryParts = listOf(partDto),
+            expenses = listOf(expDto)
+        )
+
+        val encoded = SyncBundleCodec.encode(bundle)
+        val decoded = SyncBundleCodec.decode(encoded).getOrThrow()
+
+        assertEquals(3, decoded.schemaVersion)
+        assertEquals(1, decoded.customers.size)
+        assertEquals("FL-500S", decoded.inventoryParts.first().partNumber)
+        assertEquals(450.0, decoded.expenses.first().amount, 0.01)
+        assertEquals(com.example.model.OrderType.ESTIMATE.name, decoded.repairOrders.first().orderType)
+        assertEquals(90_000L, decoded.repairOrders.first().trackedWorkMillis)
+
+        val decodedDvi = com.example.data.local.DviItemsCodec.decode(decoded.repairOrders.first().dviJson)
+        assertEquals(1, decodedDvi.size)
+        assertEquals(com.example.model.DviCondition.URGENT, decodedDvi.first().condition)
+
+        val decodedDamage = com.example.data.local.DamageMarkersCodec.decode(decoded.repairOrders.first().damageMarkersJson)
+        assertEquals(1, decodedDamage.size)
+        assertEquals(com.example.model.DamageSeverity.SCRATCH, decodedDamage.first().severity)
+    }
+
+    @Test
+    fun invoiceCalculator_multipliesQuantityAndComputesPartsCostBasis() {
+        val tasks = listOf(
+            RepairTaskItem(
+                id = "1",
+                title = "زيت 5W-30",
+                cost = 60.0,
+                isDone = true,
+                quantity = 5,
+                unitCostBasis = 32.0
+            )
+        )
+        val totals = InvoiceCalculator.calculate(
+            tasks = tasks,
+            laborCost = 100.0,
+            discountAmount = 0.0,
+            taxRatePercent = 15.0,
+            paidAmount = 460.0
+        )
+
+        assertEquals(300.0, totals.partsSubtotal, 0.01)
+        assertEquals(160.0, totals.partsCostBasis, 0.01)
+        assertEquals(400.0, totals.taxableAmount, 0.01)
+        assertEquals(460.0, totals.grandTotal, 0.01)
+        assertEquals(PaymentStatus.PAID, totals.computedPaymentStatus)
+    }
 }
+
