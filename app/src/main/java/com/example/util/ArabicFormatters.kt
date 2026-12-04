@@ -6,7 +6,7 @@ import java.util.Date
 import java.util.Locale
 
 object ArabicFormatters {
-    private val arabicLocale = Locale("ar")
+    private val arabicLocale = Locale.forLanguageTag("ar")
 
     fun formatDateTime(millis: Long): String {
         val fmt = SimpleDateFormat("d MMM • hh:mm a", arabicLocale)
