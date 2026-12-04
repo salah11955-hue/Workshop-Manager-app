@@ -28,7 +28,7 @@ jobs:
           SDK_MGR="$(command -v sdkmanager || find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           if [ -n "$SDK_MGR" ]; then
             yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
-            "$SDK_MGR" "platforms;android-36.1" "build-tools;36.0.0" "platform-tools"
+            "$SDK_MGR" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
           fi
 
       - name: Set up Gradle
