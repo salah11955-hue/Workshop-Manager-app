@@ -33,6 +33,17 @@ enum class RepairPriority(val arabicLabel: String) {
     URGENT("عاجل")
 }
 
+enum class PaymentStatus(val arabicLabel: String) {
+    UNPAID("غير مدفوع"),
+    PARTIAL("دفعة مقدمة"),
+    PAID("مدفوع بالكامل")
+}
+
+enum class PhotoPhase(val arabicLabel: String) {
+    BEFORE("قبل الإصلاح"),
+    AFTER("بعد الإصلاح")
+}
+
 enum class SyncDirection(val arabicLabel: String) {
     EXPORT("تصدير ومشاركة"),
     IMPORT("استيراد ودمج")
@@ -49,6 +60,12 @@ enum class SyncMergeMode(val arabicLabel: String, val description: String) {
     )
 }
 
+enum class SyncScope(val arabicLabel: String, val description: String) {
+    FULL("كل البيانات", "تصدير جميع المواعيد وأوامر الإصلاح"),
+    DELTA_SINCE_LAST("التعديلات الجديدة فقط (Delta)", "يرسل السجلات المضافة أو المعدلة منذ آخر مزامنة فقط لتسريع البلوتوث"),
+    TODAY_ONLY("سجلات اليوم فقط", "يرسل مواعيد وإصلاحات اليوم النشطة فقط")
+}
+
 enum class AppThemeMode(val arabicLabel: String) {
     SYSTEM("حسب النظام"),
     LIGHT("فاتح"),
@@ -63,9 +80,85 @@ data class RepairTaskItem(
     val isDone: Boolean = false
 )
 
+@JsonClass(generateAdapter = true)
+data class InspectionPhotoItem(
+    val id: String,
+    val filePath: String,
+    val phase: PhotoPhase = PhotoPhase.BEFORE,
+    val caption: String = "",
+    val capturedAt: Long = System.currentTimeMillis()
+)
+
+data class InvoiceTotals(
+    val partsSubtotal: Double,
+    val laborCost: Double,
+    val subtotalBeforeDiscount: Double,
+    val discountAmount: Double,
+    val taxableAmount: Double,
+    val taxRatePercent: Double,
+    val taxAmount: Double,
+    val grandTotal: Double,
+    val paidAmount: Double,
+    val remainingAmount: Double,
+    val computedPaymentStatus: PaymentStatus
+)
+
+object InvoiceCalculator {
+    fun calculate(
+        tasks: List<RepairTaskItem>,
+        laborCost: Double,
+        discountAmount: Double,
+        taxRatePercent: Double,
+        paidAmount: Double
+    ): InvoiceTotals {
+        val partsSubtotal = tasks.sumOf { it.cost.coerceAtLeast(0.0) }
+        val cleanLabor = laborCost.coerceAtLeast(0.0)
+        val beforeDiscount = partsSubtotal + cleanLabor
+        val cleanDiscount = discountAmount.coerceIn(0.0, beforeDiscount)
+        val taxable = (beforeDiscount - cleanDiscount).coerceAtLeast(0.0)
+        val cleanTaxRate = taxRatePercent.coerceIn(0.0, 100.0)
+        val taxAmount = taxable * (cleanTaxRate / 100.0)
+        val grandTotal = taxable + taxAmount
+        val cleanPaid = paidAmount.coerceAtLeast(0.0)
+        val remaining = (grandTotal - cleanPaid).coerceAtLeast(0.0)
+        val status = when {
+            grandTotal <= 0.0 -> PaymentStatus.PAID
+            cleanPaid >= grandTotal - 0.01 -> PaymentStatus.PAID
+            cleanPaid > 0.01 -> PaymentStatus.PARTIAL
+            else -> PaymentStatus.UNPAID
+        }
+        return InvoiceTotals(
+            partsSubtotal = partsSubtotal,
+            laborCost = cleanLabor,
+            subtotalBeforeDiscount = beforeDiscount,
+            discountAmount = cleanDiscount,
+            taxableAmount = taxable,
+            taxRatePercent = cleanTaxRate,
+            taxAmount = taxAmount,
+            grandTotal = grandTotal,
+            paidAmount = cleanPaid,
+            remainingAmount = remaining,
+            computedPaymentStatus = status
+        )
+    }
+}
+
 data class WorkshopSettings(
     val workshopName: String = "ورشة الإتقان لصيانة السيارات",
     val deviceLabel: String = "جهاز الاستقبال",
     val currencyLabel: String = "ر.س",
-    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val defaultTaxPercent: Double = 15.0,
+    val lastSyncTimestamp: Long = 0L
 )
+
+object WorkshopBays {
+    val standardBays = listOf(
+        "رافعة 1",
+        "رافعة 2",
+        "رافعة 3",
+        "رافعة 4",
+        "قسم الكهرباء",
+        "مسار الفحص"
+    )
+}

@@ -22,11 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,6 +73,7 @@ import com.example.ui.WorkshopUiEvent
 import com.example.ui.WorkshopViewModel
 import com.example.ui.screens.AppointmentEditorDialog
 import com.example.ui.screens.AppointmentsScreen
+import com.example.ui.screens.BaysAndHistoryScreen
 import com.example.ui.screens.CreateRepairOrderDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.RepairOrderDetailSheet
@@ -147,7 +151,18 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
         uiState.repairOrders.find { it.id == selectedRepairOrderId }
     }
 
-    // System back returns to Dashboard if user is on another tab
+    val selectedVehicleVisitCount = remember(selectedRepairOrder, uiState.vehicleHistories) {
+        if (selectedRepairOrder == null) 1
+        else {
+            val cleanPlate = selectedRepairOrder.plateNumber.replace("\\s+".toRegex(), "").uppercase()
+            val cleanVin = selectedRepairOrder.vinNumber.trim().uppercase()
+            uiState.vehicleHistories.firstOrNull { group ->
+                (cleanVin.isNotBlank() && group.vinNumber.equals(cleanVin, ignoreCase = true)) ||
+                    (cleanPlate.isNotBlank() && group.plateNumber.replace("\\s+".toRegex(), "").uppercase() == cleanPlate)
+            }?.orders?.size ?: 1
+        }
+    }
+
     BackHandler(enabled = currentTab != WorkshopTab.DASHBOARD) {
         currentTab = WorkshopTab.DASHBOARD
     }
@@ -194,6 +209,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
 
     val tabTitle = when (currentTab) {
         WorkshopTab.DASHBOARD -> stringResource(R.string.dashboard_title)
+        WorkshopTab.BAYS -> stringResource(R.string.bays_title)
         WorkshopTab.APPOINTMENTS -> stringResource(R.string.nav_appointments)
         WorkshopTab.REPAIRS -> stringResource(R.string.nav_repairs)
         WorkshopTab.SYNC -> stringResource(R.string.nav_sync)
@@ -245,7 +261,13 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                         contentDescription = tabLabel(tab)
                                     )
                                 },
-                                label = { Text(tabLabel(tab)) },
+                                label = {
+                                    Text(
+                                        text = tabLabel(tab),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_${tab.route}")
                             )
                         }
@@ -332,6 +354,14 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 modifier = contentModifier
                             )
                         }
+                        WorkshopTab.BAYS -> {
+                            BaysAndHistoryScreen(
+                                uiState = uiState,
+                                onVehicleQueryChange = { viewModel.setVehicleQuery(it) },
+                                onOpenRepairOrder = { selectedRepairOrderId = it.id },
+                                modifier = contentModifier
+                            )
+                        }
                         WorkshopTab.APPOINTMENTS -> {
                             AppointmentsScreen(
                                 uiState = uiState,
@@ -371,7 +401,9 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                         WorkshopTab.SYNC -> {
                             SyncAndSettingsScreen(
                                 uiState = uiState,
-                                onShareViaQuickShareOrBluetooth = { viewModel.shareSyncViaQuickShareOrBluetooth() },
+                                onShareViaQuickShareOrBluetooth = { scope ->
+                                    viewModel.shareSyncViaQuickShareOrBluetooth(scope)
+                                },
                                 onImportSyncFile = {
                                     openSyncFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
@@ -419,15 +451,40 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             order = selectedRepairOrder,
             currency = uiState.settings.currencyLabel,
             nowMillis = uiState.nowMillis,
+            vehicleVisitCount = selectedVehicleVisitCount,
             onDismiss = { selectedRepairOrderId = null },
             onSetStage = { stage -> viewModel.setRepairStage(selectedRepairOrder, stage) },
             onToggleTask = { taskId -> viewModel.toggleTaskDone(selectedRepairOrder, taskId) },
             onAddTask = { title, cost -> viewModel.addTaskItem(selectedRepairOrder, title, cost) },
             onRemoveTask = { taskId -> viewModel.removeTaskItem(selectedRepairOrder, taskId) },
-            onSaveNotesAndLabor = { notes, labor ->
-                viewModel.updateOrderNotesAndLabor(selectedRepairOrder, notes, labor)
+            onAttachPhotos = { uris, phase ->
+                viewModel.attachInspectionPhotos(selectedRepairOrder, uris, phase)
             },
+            onRemovePhoto = { photoId ->
+                viewModel.removeInspectionPhoto(selectedRepairOrder, photoId)
+            },
+            onSaveBillingAndDetails = { notes, labor, discount, tax, paid, vin, mileage, nextKm, warranty ->
+                viewModel.updateOrderBillingAndDetails(
+                    order = selectedRepairOrder,
+                    notes = notes,
+                    laborCost = labor,
+                    discountAmount = discount,
+                    taxRatePercent = tax,
+                    paidAmount = paid,
+                    vinNumber = vin,
+                    mileageKm = mileage,
+                    nextServiceKm = nextKm,
+                    warrantyDays = warranty
+                )
+            },
+            onGeneratePdfInvoice = { viewModel.generateAndShareInvoicePdf(selectedRepairOrder) },
             onShareStatus = { viewModel.shareCustomerStatus(selectedRepairOrder) },
+            onViewVehicleHistory = {
+                val query = selectedRepairOrder.plateNumber.ifBlank { selectedRepairOrder.vinNumber }
+                viewModel.setVehicleQuery(query)
+                selectedRepairOrderId = null
+                currentTab = WorkshopTab.BAYS
+            },
             onDeleteOrder = {
                 viewModel.deleteRepairOrder(selectedRepairOrder.id)
                 selectedRepairOrderId = null
@@ -447,6 +504,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
 @Composable
 private fun tabLabel(tab: WorkshopTab): String = when (tab) {
     WorkshopTab.DASHBOARD -> stringResource(R.string.nav_dashboard)
+    WorkshopTab.BAYS -> stringResource(R.string.nav_bays)
     WorkshopTab.APPOINTMENTS -> stringResource(R.string.nav_appointments)
     WorkshopTab.REPAIRS -> stringResource(R.string.nav_repairs)
     WorkshopTab.SYNC -> stringResource(R.string.nav_sync)
@@ -454,6 +512,7 @@ private fun tabLabel(tab: WorkshopTab): String = when (tab) {
 
 private fun tabIcon(tab: WorkshopTab, selected: Boolean) = when (tab) {
     WorkshopTab.DASHBOARD -> if (selected) Icons.Rounded.Dashboard else Icons.Outlined.Dashboard
+    WorkshopTab.BAYS -> if (selected) Icons.Rounded.DirectionsCar else Icons.Outlined.DirectionsCar
     WorkshopTab.APPOINTMENTS -> if (selected) Icons.Rounded.CalendarMonth else Icons.Outlined.CalendarMonth
     WorkshopTab.REPAIRS -> if (selected) Icons.Rounded.Build else Icons.Outlined.Build
     WorkshopTab.SYNC -> if (selected) Icons.Rounded.Sync else Icons.Outlined.Sync

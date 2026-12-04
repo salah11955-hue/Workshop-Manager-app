@@ -6,16 +6,23 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppointmentEntity
+import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.preferences.WorkshopPreferences
 import com.example.data.repository.WorkshopRepository
+import com.example.invoice.InvoicePdfGenerator
+import com.example.media.PhotoStorageManager
 import com.example.model.AppointmentStatus
+import com.example.model.InvoiceCalculator
+import com.example.model.PhotoPhase
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
 import com.example.model.SyncDirection
 import com.example.model.SyncMergeMode
+import com.example.model.SyncScope
+import com.example.model.WorkshopBays
 import com.example.model.WorkshopSettings
 import com.example.sync.SyncBundleCodec
 import com.example.sync.SyncBundleCodec.toDto
@@ -34,6 +41,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 import java.util.UUID
 
 class WorkshopViewModel(application: Application) : AndroidViewModel(application) {
@@ -46,6 +54,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
     private val appointmentFilter = MutableStateFlow<AppointmentStatus?>(null)
     private val repairQuery = MutableStateFlow("")
     private val repairFilter = MutableStateFlow<RepairStage?>(null)
+    private val vehicleQuery = MutableStateFlow("")
     private val pendingPreview = MutableStateFlow<com.example.sync.SyncPreviewSummary?>(null)
     private val isBusy = MutableStateFlow(false)
     private val nowTicker = MutableStateFlow(System.currentTimeMillis())
@@ -54,7 +63,6 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
     val events = _events.asSharedFlow()
 
     init {
-        // Real-time ticker so repair stage elapsed durations stay accurate on screen
         viewModelScope.launch {
             while (true) {
                 delay(30_000L)
@@ -78,16 +86,17 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         appointmentFilter,
         repairQuery,
         repairFilter,
-        pendingPreview
-    ) { aQuery, aFilter, rQuery, rFilter, preview ->
-        FilterSnapshot(aQuery, aFilter, rQuery, rFilter, preview)
+        vehicleQuery
+    ) { aQuery, aFilter, rQuery, rFilter, vQuery ->
+        FilterSnapshot(aQuery, aFilter, rQuery, rFilter, vQuery)
     }
 
     val uiState: StateFlow<WorkshopUiState> = combine(
         dataFlow,
         filterFlow,
+        pendingPreview,
         isBusy
-    ) { data, filters, busy ->
+    ) { data, filters, preview, busy ->
         val stats = WorkshopDashboardStats(
             activeRepairsCount = data.orders.count { it.stage.isActiveInBay() },
             readyForPickupCount = data.orders.count { it.stage == RepairStage.READY },
@@ -100,17 +109,26 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                 it.stage.isActiveInBay() && it.priority == RepairPriority.URGENT
             }
         )
+
+        val bayOccupancy = buildBayOccupancy(data.orders)
+        val revenueAnalytics = computeRevenueAnalytics(data.orders, data.now)
+        val vehicleHistories = buildVehicleHistories(data.orders, data.appointments)
+
         WorkshopUiState(
             appointments = data.appointments,
             repairOrders = data.orders,
             syncLogs = data.logs,
             settings = data.settings,
             stats = stats,
+            bayOccupancy = bayOccupancy,
+            revenueAnalytics = revenueAnalytics,
+            vehicleHistories = vehicleHistories,
             appointmentSearchQuery = filters.appointmentQuery,
             appointmentStatusFilter = filters.appointmentFilter,
             repairSearchQuery = filters.repairQuery,
             repairStageFilter = filters.repairFilter,
-            pendingSyncPreview = filters.pendingPreview,
+            vehicleSearchQuery = filters.vehicleQuery,
+            pendingSyncPreview = preview,
             nowMillis = data.now,
             isBusy = busy
         )
@@ -134,6 +152,10 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
 
     fun setRepairFilter(stage: RepairStage?) {
         repairFilter.value = stage
+    }
+
+    fun setVehicleQuery(query: String) {
+        vehicleQuery.value = query
     }
 
     fun saveAppointment(appointment: AppointmentEntity) {
@@ -163,14 +185,24 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         technicianName: String = "الفني المناوب"
     ) {
         viewModelScope.launch {
-            repository.convertAppointmentToRepairOrder(appointment, bayNumber, technicianName)
+            repository.convertAppointmentToRepairOrder(
+                appointment = appointment,
+                bayNumber = bayNumber,
+                technicianName = technicianName,
+                defaultTaxPercent = uiState.value.settings.defaultTaxPercent
+            )
             _events.emit(WorkshopUiEvent.ShowMessage("تم فتح أمر إصلاح لسيارة ${appointment.vehicleMakeModel}"))
         }
     }
 
     fun saveRepairOrder(order: RepairOrderEntity) {
         viewModelScope.launch {
-            repository.saveRepairOrder(order)
+            val withDefaultTax = if (order.id == 0L) {
+                order.copy(taxRatePercent = uiState.value.settings.defaultTaxPercent)
+            } else {
+                order
+            }
+            repository.saveRepairOrder(withDefaultTax)
             _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ أمر الإصلاح"))
         }
     }
@@ -194,7 +226,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             val updated = current.map {
                 if (it.id == taskId) it.copy(isDone = !it.isDone) else it
             }
-            repository.updateRepairTasks(order, updated)
+            repository.updateRepairTasksAndBilling(order, updated)
         }
     }
 
@@ -208,7 +240,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                 cost = cost.coerceAtLeast(0.0),
                 isDone = false
             )
-            repository.updateRepairTasks(order, updated)
+            repository.updateRepairTasksAndBilling(order, updated)
         }
     }
 
@@ -216,15 +248,112 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val current = TaskItemsCodec.decode(order.partsJson)
             val updated = current.filterNot { it.id == taskId }
-            repository.updateRepairTasks(order, updated)
+            repository.updateRepairTasksAndBilling(order, updated)
         }
     }
 
-    fun updateOrderNotesAndLabor(order: RepairOrderEntity, notes: String, laborCost: Double) {
+    fun updateOrderBillingAndDetails(
+        order: RepairOrderEntity,
+        notes: String,
+        laborCost: Double,
+        discountAmount: Double,
+        taxRatePercent: Double,
+        paidAmount: Double,
+        vinNumber: String,
+        mileageKm: Int,
+        nextServiceKm: Int,
+        warrantyDays: Int
+    ) {
         viewModelScope.launch {
             val current = TaskItemsCodec.decode(order.partsJson)
-            repository.updateRepairTasks(order, current, laborCost.coerceAtLeast(0.0), notes)
-            _events.emit(WorkshopUiEvent.ShowMessage("تم تحديث التقرير والتكلفة"))
+            repository.updateRepairTasksAndBilling(
+                order = order,
+                tasks = current,
+                laborCost = laborCost,
+                discountAmount = discountAmount,
+                taxRatePercent = taxRatePercent,
+                paidAmount = paidAmount,
+                mechanicNotes = notes,
+                vinNumber = vinNumber,
+                mileageKm = mileageKm,
+                nextServiceKm = nextServiceKm,
+                warrantyDays = warrantyDays
+            )
+            _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ التقرير والفاتورة"))
+        }
+    }
+
+    fun attachInspectionPhotos(
+        order: RepairOrderEntity,
+        uris: List<Uri>,
+        phase: PhotoPhase,
+        caption: String = ""
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            isBusy.value = true
+            try {
+                val context = getApplication<Application>()
+                val existing = PhotoItemsCodec.decode(order.photosJson)
+                val added = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        PhotoStorageManager.savePickedPhoto(context, uri, phase, caption).getOrNull()
+                    }
+                }
+                if (added.isNotEmpty()) {
+                    repository.updateRepairPhotos(order, existing + added)
+                    _events.emit(WorkshopUiEvent.ShowMessage("تم إرفاق ${added.size} صورة (${phase.arabicLabel})"))
+                } else {
+                    _events.emit(WorkshopUiEvent.ShowMessage("تعذر حفظ الصور المختارة"))
+                }
+            } finally {
+                isBusy.value = false
+            }
+        }
+    }
+
+    fun removeInspectionPhoto(order: RepairOrderEntity, photoId: String) {
+        viewModelScope.launch {
+            val current = PhotoItemsCodec.decode(order.photosJson)
+            val target = current.find { it.id == photoId }
+            val updated = current.filterNot { it.id == photoId }
+            repository.updateRepairPhotos(order, updated)
+            target?.let {
+                withContext(Dispatchers.IO) {
+                    PhotoStorageManager.deletePhotoFile(it.filePath)
+                }
+            }
+        }
+    }
+
+    fun generateAndShareInvoicePdf(order: RepairOrderEntity) {
+        viewModelScope.launch {
+            isBusy.value = true
+            try {
+                val context = getApplication<Application>()
+                val settings = uiState.value.settings
+                val pdfResult = withContext(Dispatchers.IO) {
+                    InvoicePdfGenerator.generateOrderInvoicePdf(
+                        context = context,
+                        order = order,
+                        workshopName = settings.workshopName,
+                        currency = settings.currencyLabel
+                    )
+                }
+                pdfResult.onSuccess { uri ->
+                    val intent = InvoicePdfGenerator.buildSharePdfIntent(
+                        context = context,
+                        pdfUri = uri,
+                        orderCode = order.orderCode,
+                        workshopName = settings.workshopName
+                    )
+                    _events.emit(WorkshopUiEvent.LaunchChooser(intent))
+                }.onFailure { err ->
+                    _events.emit(WorkshopUiEvent.ShowMessage("تعذر توليد الفاتورة PDF: ${err.message}"))
+                }
+            } finally {
+                isBusy.value = false
+            }
         }
     }
 
@@ -247,24 +376,49 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun shareSyncViaQuickShareOrBluetooth() {
+    fun shareSyncViaQuickShareOrBluetooth(scope: SyncScope = SyncScope.FULL) {
         viewModelScope.launch {
             isBusy.value = true
             try {
                 val context = getApplication<Application>()
                 val settings = uiState.value.settings
-                val bundle = buildCurrentBundle(settings)
+                val now = System.currentTimeMillis()
+                val allAppts = repository.getAllAppointmentsForSync()
+                val allOrders = repository.getAllRepairOrdersForSync()
+                val (scopedAppts, scopedOrders) = SyncBundleCodec.filterForScope(
+                    scope = scope,
+                    appointments = allAppts,
+                    orders = allOrders,
+                    lastSyncTimestamp = settings.lastSyncTimestamp,
+                    nowMillis = now
+                )
+
+                val totalRecords = scopedAppts.size + scopedOrders.size
+                if (scope == SyncScope.DELTA_SINCE_LAST && totalRecords == 0) {
+                    _events.emit(WorkshopUiEvent.ShowMessage("لا توجد تعديلات جديدة منذ آخر مزامنة"))
+                    return@launch
+                }
+
+                val bundle = WorkshopSyncBundle(
+                    syncScope = scope.name,
+                    workshopName = settings.workshopName,
+                    sourceDevice = settings.deviceLabel,
+                    exportedAt = now,
+                    appointments = scopedAppts.map { it.toDto() },
+                    repairOrders = scopedOrders.map { it.toDto() }
+                )
+
                 val uri = withContext(Dispatchers.IO) {
                     WorkshopSyncManager.exportBundleToShareUri(context, bundle)
                 }
-                val totalRecords = bundle.appointments.size + bundle.repairOrders.size
                 repository.logSyncEvent(
                     direction = SyncDirection.EXPORT,
-                    channel = "Quick Share / بلوتوث",
+                    channel = "Quick Share / بلوتوث (${scope.arabicLabel})",
                     peerDeviceName = settings.deviceLabel,
                     recordsCount = totalRecords,
                     detailsSummary = "${bundle.appointments.size} موعد، ${bundle.repairOrders.size} أمر إصلاح"
                 )
+                preferences.recordLastSyncTimestamp(now)
                 val chooser = WorkshopSyncManager.buildLocalShareChooserIntent(
                     context = context,
                     fileUri = uri,
@@ -285,7 +439,15 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             try {
                 val context = getApplication<Application>()
                 val settings = uiState.value.settings
-                val bundle = buildCurrentBundle(settings)
+                val now = System.currentTimeMillis()
+                val bundle = WorkshopSyncBundle(
+                    syncScope = SyncScope.FULL.name,
+                    workshopName = settings.workshopName,
+                    sourceDevice = settings.deviceLabel,
+                    exportedAt = now,
+                    appointments = repository.getAllAppointmentsForSync().map { it.toDto() },
+                    repairOrders = repository.getAllRepairOrdersForSync().map { it.toDto() }
+                )
                 val json = SyncBundleCodec.encode(bundle)
                 val result = withContext(Dispatchers.IO) {
                     WorkshopSyncManager.writeTextToUri(context, uri, json)
@@ -299,6 +461,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                         recordsCount = count,
                         detailsSummary = "نسخة JSON (${bundle.appointments.size} موعد، ${bundle.repairOrders.size} إصلاح)"
                     )
+                    preferences.recordLastSyncTimestamp(now)
                     _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ النسخة الاحتياطية بنجاح"))
                 }.onFailure { err ->
                     _events.emit(WorkshopUiEvent.ShowMessage("فشل الحفظ: ${err.message}"))
@@ -420,6 +583,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                     recordsCount = appliedCount,
                     detailsSummary = "${mode.arabicLabel}: تحديث/إضافة $appliedCount سجل"
                 )
+                preferences.recordLastSyncTimestamp(System.currentTimeMillis())
                 pendingPreview.value = null
                 _events.emit(WorkshopUiEvent.ShowMessage("تمت المزامنة بنجاح ($appliedCount سجل)"))
             } finally {
@@ -448,16 +612,118 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun buildCurrentBundle(settings: WorkshopSettings): WorkshopSyncBundle {
-        val appointments = repository.getAllAppointmentsForSync()
-        val orders = repository.getAllRepairOrdersForSync()
-        return WorkshopSyncBundle(
-            workshopName = settings.workshopName,
-            sourceDevice = settings.deviceLabel,
-            exportedAt = System.currentTimeMillis(),
-            appointments = appointments.map { it.toDto() },
-            repairOrders = orders.map { it.toDto() }
+    private fun buildBayOccupancy(orders: List<RepairOrderEntity>): List<BayOccupancyItem> {
+        val active = orders.filter { it.stage.isActiveInBay() }
+        val customBays = active.map { it.bayNumber.trim() }.filter { it.isNotBlank() }
+        val allBays = (WorkshopBays.standardBays + customBays).distinct()
+        return allBays.map { bay ->
+            BayOccupancyItem(
+                bayName = bay,
+                activeOrders = active.filter { it.bayNumber.equals(bay, ignoreCase = true) }
+            )
+        }
+    }
+
+    private fun computeRevenueAnalytics(orders: List<RepairOrderEntity>, nowMillis: Long): RevenueAnalytics {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val currentYear = cal.get(Calendar.YEAR)
+        val currentMonth = cal.get(Calendar.MONTH)
+
+        var todayBilled = 0.0
+        var todayCollected = 0.0
+        var monthBilled = 0.0
+        var monthCollected = 0.0
+        var receivables = 0.0
+        var paidCount = 0
+        var unpaidOrPartial = 0
+
+        for (order in orders) {
+            val tasks = TaskItemsCodec.decode(order.partsJson)
+            val totals = InvoiceCalculator.calculate(
+                tasks = tasks,
+                laborCost = order.laborCost,
+                discountAmount = order.discountAmount,
+                taxRatePercent = order.taxRatePercent,
+                paidAmount = order.paidAmount
+            )
+
+            if (ArabicFormatters.isSameDay(order.startedAt, nowMillis) ||
+                ArabicFormatters.isSameDay(order.updatedAt, nowMillis)
+            ) {
+                todayBilled += totals.grandTotal
+                todayCollected += totals.paidAmount
+            }
+
+            val orderCal = Calendar.getInstance().apply { timeInMillis = order.startedAt }
+            if (orderCal.get(Calendar.YEAR) == currentYear && orderCal.get(Calendar.MONTH) == currentMonth) {
+                monthBilled += totals.grandTotal
+                monthCollected += totals.paidAmount
+            }
+
+            receivables += totals.remainingAmount
+            if (totals.remainingAmount <= 0.01 && totals.grandTotal > 0.0) {
+                paidCount++
+            } else if (totals.remainingAmount > 0.01) {
+                unpaidOrPartial++
+            }
+        }
+
+        return RevenueAnalytics(
+            todayBilledTotal = todayBilled,
+            todayCollectedTotal = todayCollected,
+            monthBilledTotal = monthBilled,
+            monthCollectedTotal = monthCollected,
+            totalPendingReceivables = receivables,
+            paidOrdersCount = paidCount,
+            unpaidOrPartialCount = unpaidOrPartial
         )
+    }
+
+    private fun buildVehicleHistories(
+        orders: List<RepairOrderEntity>,
+        appointments: List<AppointmentEntity>
+    ): List<VehicleHistoryGroup> {
+        val grouped = orders.groupBy { order ->
+            val cleanVin = order.vinNumber.trim().uppercase()
+            val cleanPlate = order.plateNumber.replace("\\s+".toRegex(), "").uppercase()
+            when {
+                cleanVin.isNotBlank() -> "VIN:$cleanVin"
+                cleanPlate.isNotBlank() -> "PLATE:$cleanPlate"
+                else -> "CAR:${order.vehicleMakeModel.trim()}_${order.customerPhone.trim()}"
+            }
+        }
+
+        return grouped.map { (key, vehicleOrders) ->
+            val sorted = vehicleOrders.sortedByDescending { it.startedAt }
+            val latest = sorted.first()
+            val normPlate = latest.plateNumber.replace("\\s+".toRegex(), "").uppercase()
+            val apptsCount = appointments.count {
+                normPlate.isNotBlank() && it.plateNumber.replace("\\s+".toRegex(), "").uppercase() == normPlate
+            }
+            val totalSpent = sorted.sumOf { o ->
+                val tasks = TaskItemsCodec.decode(o.partsJson)
+                InvoiceCalculator.calculate(
+                    tasks = tasks,
+                    laborCost = o.laborCost,
+                    discountAmount = o.discountAmount,
+                    taxRatePercent = o.taxRatePercent,
+                    paidAmount = o.paidAmount
+                ).grandTotal
+            }
+            VehicleHistoryGroup(
+                normalizedKey = key,
+                plateNumber = latest.plateNumber,
+                vinNumber = sorted.firstOrNull { it.vinNumber.isNotBlank() }?.vinNumber ?: "",
+                vehicleMakeModel = latest.vehicleMakeModel,
+                customerName = latest.customerName,
+                customerPhone = latest.customerPhone,
+                orders = sorted,
+                appointmentsCount = apptsCount,
+                totalSpent = totalSpent,
+                latestMileageKm = sorted.maxOf { it.mileageKm },
+                nextServiceKm = latest.nextServiceKm
+            )
+        }.sortedByDescending { it.orders.first().startedAt }
     }
 
     private data class DataSnapshot(
@@ -473,6 +739,6 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         val appointmentFilter: AppointmentStatus?,
         val repairQuery: String,
         val repairFilter: RepairStage?,
-        val pendingPreview: com.example.sync.SyncPreviewSummary?
+        val vehicleQuery: String
     )
 }

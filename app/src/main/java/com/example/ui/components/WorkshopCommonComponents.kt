@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppointmentStatus
+import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.ui.theme.MonoFontFamily
@@ -96,6 +97,12 @@ fun appointmentStatusColors(status: AppointmentStatus): Pair<Color, Color> = whe
     AppointmentStatus.IN_SERVICE -> StatusPurple to StatusPurpleBg
     AppointmentStatus.COMPLETED -> StatusEmerald to StatusEmeraldBg
     AppointmentStatus.CANCELLED -> StatusCrimson to StatusCrimsonBg
+}
+
+fun paymentStatusColors(status: PaymentStatus): Pair<Color, Color> = when (status) {
+    PaymentStatus.PAID -> StatusEmerald to StatusEmeraldBg
+    PaymentStatus.PARTIAL -> StatusAmber to StatusAmberBg
+    PaymentStatus.UNPAID -> StatusCrimson to StatusCrimsonBg
 }
 
 @Composable

@@ -4,8 +4,12 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.model.AppointmentStatus
+import com.example.model.InvoiceCalculator
+import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
+import com.example.model.SyncScope
+import com.example.util.ArabicFormatters
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -15,7 +19,8 @@ const val SYNC_BUNDLE_FORMAT = "workshop_manager_sync_v1"
 @JsonClass(generateAdapter = true)
 data class WorkshopSyncBundle(
     val format: String = SYNC_BUNDLE_FORMAT,
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
+    val syncScope: String = SyncScope.FULL.name,
     val workshopName: String,
     val sourceDevice: String,
     val exportedAt: Long,
@@ -61,7 +66,16 @@ data class SyncRepairOrderDto(
     val stageUpdatedAt: Long,
     val estimatedCompletionAt: Long? = null,
     val updatedAt: Long,
-    val isDeleted: Boolean = false
+    val isDeleted: Boolean = false,
+    // v2 fields defaulted for backward compatibility with v1 bundles
+    val vinNumber: String = "",
+    val mileageKm: Int = 0,
+    val nextServiceKm: Int = 0,
+    val warrantyDays: Int = 30,
+    val discountAmount: Double = 0.0,
+    val taxRatePercent: Double = 15.0,
+    val paidAmount: Double = 0.0,
+    val paymentStatus: String = PaymentStatus.UNPAID.name
 )
 
 data class SyncPreviewSummary(
@@ -93,6 +107,35 @@ object SyncBundleCodec {
             throw IllegalArgumentException("صيغة الملف غير متوافقة مع مدير الورشة")
         }
         parsed
+    }
+
+    fun filterForScope(
+        scope: SyncScope,
+        appointments: List<AppointmentEntity>,
+        orders: List<RepairOrderEntity>,
+        lastSyncTimestamp: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Pair<List<AppointmentEntity>, List<RepairOrderEntity>> {
+        return when (scope) {
+            SyncScope.FULL -> appointments to orders
+            SyncScope.DELTA_SINCE_LAST -> {
+                val filteredAppts = appointments.filter { it.updatedAt > lastSyncTimestamp }
+                val filteredOrders = orders.filter { it.updatedAt > lastSyncTimestamp }
+                filteredAppts to filteredOrders
+            }
+            SyncScope.TODAY_ONLY -> {
+                val filteredAppts = appointments.filter {
+                    !it.isDeleted && ArabicFormatters.isSameDay(it.scheduledAtMillis, nowMillis)
+                }
+                val filteredOrders = orders.filter {
+                    !it.isDeleted && (
+                        it.stage.isActiveInBay() ||
+                            ArabicFormatters.isSameDay(it.updatedAt, nowMillis)
+                        )
+                }
+                filteredAppts to filteredOrders
+            }
+        }
     }
 
     fun analyzeDiff(
@@ -191,7 +234,15 @@ object SyncBundleCodec {
         stageUpdatedAt = stageUpdatedAt,
         estimatedCompletionAt = estimatedCompletionAt,
         updatedAt = updatedAt,
-        isDeleted = isDeleted
+        isDeleted = isDeleted,
+        vinNumber = vinNumber,
+        mileageKm = mileageKm,
+        nextServiceKm = nextServiceKm,
+        warrantyDays = warrantyDays,
+        discountAmount = discountAmount,
+        taxRatePercent = taxRatePercent,
+        paidAmount = paidAmount,
+        paymentStatus = paymentStatus.name
     )
 
     fun SyncRepairOrderDto.toEntity(): RepairOrderEntity = RepairOrderEntity(
@@ -214,7 +265,15 @@ object SyncBundleCodec {
         stageUpdatedAt = stageUpdatedAt,
         estimatedCompletionAt = estimatedCompletionAt,
         updatedAt = updatedAt,
-        isDeleted = isDeleted
+        isDeleted = isDeleted,
+        vinNumber = vinNumber,
+        mileageKm = mileageKm,
+        nextServiceKm = nextServiceKm,
+        warrantyDays = warrantyDays,
+        discountAmount = discountAmount,
+        taxRatePercent = taxRatePercent,
+        paidAmount = paidAmount,
+        paymentStatus = runCatching { PaymentStatus.valueOf(paymentStatus) }.getOrDefault(PaymentStatus.UNPAID)
     )
 
     fun buildCsvReport(
@@ -223,12 +282,17 @@ object SyncBundleCodec {
         currency: String
     ): String {
         val sb = StringBuilder()
-        // UTF-8 BOM for proper Arabic display in Excel
         sb.append('\uFEFF')
-        sb.appendLine("النوع,الرمز,العميل,الجوال,المركبة,اللوحة,الحالة/المرحلة,الوصف,التكلفة التقديرية ($currency)")
+        sb.appendLine("النوع,الرمز,العميل,الجوال,المركبة,اللوحة,الحالة/المرحلة,الوصف,الإجمالي ($currency),المدفوع ($currency),حالة الدفع")
         for (order in orders.filter { !it.isDeleted }) {
-            val partsCost = TaskItemsCodec.decode(order.partsJson).sumOf { it.cost }
-            val total = partsCost + order.laborCost
+            val tasks = TaskItemsCodec.decode(order.partsJson)
+            val totals = InvoiceCalculator.calculate(
+                tasks = tasks,
+                laborCost = order.laborCost,
+                discountAmount = order.discountAmount,
+                taxRatePercent = order.taxRatePercent,
+                paidAmount = order.paidAmount
+            )
             sb.appendLine(
                 listOf(
                     "أمر إصلاح",
@@ -239,7 +303,9 @@ object SyncBundleCodec {
                     order.plateNumber,
                     order.stage.arabicLabel,
                     order.issueSummary,
-                    String.format(java.util.Locale.US, "%.2f", total)
+                    String.format(java.util.Locale.US, "%.2f", totals.grandTotal),
+                    String.format(java.util.Locale.US, "%.2f", totals.paidAmount),
+                    totals.computedPaymentStatus.arabicLabel
                 ).joinToString(",") { escapeCsv(it) }
             )
         }
@@ -254,7 +320,9 @@ object SyncBundleCodec {
                     appt.plateNumber,
                     appt.status.arabicLabel,
                     appt.serviceType,
-                    String.format(java.util.Locale.US, "%.2f", appt.estimatedCost)
+                    String.format(java.util.Locale.US, "%.2f", appt.estimatedCost),
+                    "0.00",
+                    "—"
                 ).joinToString(",") { escapeCsv(it) }
             )
         }

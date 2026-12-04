@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.model.AppointmentStatus
+import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.SyncDirection
@@ -55,7 +56,17 @@ data class RepairOrderEntity(
     val stageUpdatedAt: Long = System.currentTimeMillis(),
     val estimatedCompletionAt: Long? = null,
     val updatedAt: Long = System.currentTimeMillis(),
-    val isDeleted: Boolean = false
+    val isDeleted: Boolean = false,
+    // v2 fields: vehicle history, warranty, inspection photos, invoice & payment
+    val vinNumber: String = "",
+    val mileageKm: Int = 0,
+    val nextServiceKm: Int = 0,
+    val warrantyDays: Int = 30,
+    val photosJson: String = "[]",
+    val discountAmount: Double = 0.0,
+    val taxRatePercent: Double = 15.0,
+    val paidAmount: Double = 0.0,
+    val paymentStatus: PaymentStatus = PaymentStatus.UNPAID
 )
 
 @Entity(tableName = "sync_logs")

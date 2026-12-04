@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.model.InvoiceCalculator
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -16,14 +17,14 @@ object WorkshopSyncManager {
 
     fun exportBundleToShareUri(context: Context, bundle: WorkshopSyncBundle): Uri {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        // Clean old temporary export files older than 24h
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         exportDir.listFiles()?.forEach { file ->
             if (file.lastModified() < cutoff) file.delete()
         }
 
         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(bundle.exportedAt))
-        val outFile = File(exportDir, "workshop_sync_$stamp.json")
+        val prefix = if (bundle.syncScope == "FULL") "workshop_sync" else "workshop_delta"
+        val outFile = File(exportDir, "${prefix}_$stamp.json")
         outFile.writeText(SyncBundleCodec.encode(bundle), Charsets.UTF_8)
 
         return FileProvider.getUriForFile(
@@ -39,7 +40,6 @@ object WorkshopSyncManager {
         workshopName: String
     ): Intent {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            // Using */* ensures Quick Share, Nearby Share, and Bluetooth OPP all appear in Sharesheet
             type = "*/*"
             putExtra(Intent.EXTRA_STREAM, fileUri)
             putExtra(Intent.EXTRA_SUBJECT, "مزامنة بيانات $workshopName")
@@ -59,7 +59,13 @@ object WorkshopSyncManager {
         currency: String
     ): Intent {
         val tasks = TaskItemsCodec.decode(order.partsJson)
-        val total = tasks.sumOf { it.cost } + order.laborCost
+        val totals = InvoiceCalculator.calculate(
+            tasks = tasks,
+            laborCost = order.laborCost,
+            discountAmount = order.discountAmount,
+            taxRatePercent = order.taxRatePercent,
+            paidAmount = order.paidAmount
+        )
         val doneCount = tasks.count { it.isDone }
         val message = buildString {
             appendLine("🔧 $workshopName")
@@ -76,8 +82,14 @@ object WorkshopSyncManager {
             if (order.mechanicNotes.isNotBlank()) {
                 appendLine("ملاحظات الفني: ${order.mechanicNotes}")
             }
-            if (total > 0.0) {
-                appendLine("التكلفة التقديرية: ${String.format(Locale.US, "%.0f", total)} $currency")
+            if (totals.grandTotal > 0.0) {
+                appendLine("الإجمالي شامل الضريبة: ${String.format(Locale.US, "%.0f", totals.grandTotal)} $currency")
+                if (totals.remainingAmount > 0.0) {
+                    appendLine("المبلغ المتبقي: ${String.format(Locale.US, "%.0f", totals.remainingAmount)} $currency")
+                }
+            }
+            if (order.nextServiceKm > 0) {
+                appendLine("تنبيه الصيانة القادمة عند: ${order.nextServiceKm} كم")
             }
         }
         val intent = Intent(Intent.ACTION_SEND).apply {

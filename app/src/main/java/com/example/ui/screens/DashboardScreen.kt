@@ -251,6 +251,46 @@ fun DashboardScreen(
                         testTag = "kpi_today_appts"
                     )
                 }
+
+                // Live Bays & Revenue Snapshot Bar
+                val occupiedBays = uiState.bayOccupancy.count { it.isOccupied }
+                val totalBays = uiState.bayOccupancy.size.coerceAtLeast(1)
+                Card(
+                    onClick = { onNavigateTab(WorkshopTab.BAYS) },
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_bays_revenue_bar")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "إشغال الرافعات: $occupiedBays من $totalBays",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "تحصيل الشهر: ${ArabicFormatters.formatCurrency(uiState.revenueAnalytics.monthCollectedTotal, uiState.settings.currencyLabel)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusEmerald
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { onNavigateTab(WorkshopTab.BAYS) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("الرافعات والسجل", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             }
         }
 

@@ -1,11 +1,13 @@
 <resources>
     <string name="app_name">مدير الورشة</string>
-    <string name="nav_dashboard">لوحة المتابعة</string>
+    <string name="nav_dashboard">الرئيسية</string>
+    <string name="nav_bays">الرافعات</string>
     <string name="nav_appointments">المواعيد</string>
     <string name="nav_repairs">الإصلاحات</string>
     <string name="nav_sync">المزامنة</string>
 
     <string name="dashboard_title">ورشة الصيانة</string>
+    <string name="bays_title">الرافعات والتقارير</string>
     <string name="dashboard_subtitle">متابعة فورية للمواعيد وحالة السيارات</string>
     <string name="stat_active_repairs">قيد الإصلاح</string>
     <string name="stat_ready_pickup">جاهز للتسليم</string>
@@ -18,6 +20,7 @@
     <string name="action_import_sync">استيراد ملف مزامنة</string>
     <string name="action_save_backup">حفظ نسخة محلية</string>
     <string name="action_export_csv">تصدير تقرير CSV</string>
+    <string name="action_export_pdf">مشاركة فاتورة PDF</string>
     <string name="action_load_demo">إضافة بيانات تجريبية</string>
     <string name="action_next_stage">المرحلة التالية</string>
     <string name="action_convert_to_repair">فتح أمر إصلاح</string>

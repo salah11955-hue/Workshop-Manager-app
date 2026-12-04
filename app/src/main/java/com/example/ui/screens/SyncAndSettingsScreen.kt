@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Download
@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,12 +58,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SyncLogEntity
 import com.example.model.AppThemeMode
 import com.example.model.SyncDirection
 import com.example.model.SyncMergeMode
+import com.example.model.SyncScope
 import com.example.model.WorkshopSettings
 import com.example.sync.SyncPreviewSummary
 import com.example.ui.WorkshopUiState
@@ -78,7 +81,7 @@ import com.example.util.ArabicFormatters
 @Composable
 fun SyncAndSettingsScreen(
     uiState: WorkshopUiState,
-    onShareViaQuickShareOrBluetooth: () -> Unit,
+    onShareViaQuickShareOrBluetooth: (SyncScope) -> Unit,
     onImportSyncFile: () -> Unit,
     onSaveBackupFile: () -> Unit,
     onExportCsvReport: () -> Unit,
@@ -87,6 +90,7 @@ fun SyncAndSettingsScreen(
     onClearSyncLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedScope by remember { mutableStateOf(SyncScope.FULL) }
     var workshopName by remember(uiState.settings.workshopName) {
         mutableStateOf(uiState.settings.workshopName)
     }
@@ -95,6 +99,9 @@ fun SyncAndSettingsScreen(
     }
     var currencyLabel by remember(uiState.settings.currencyLabel) {
         mutableStateOf(uiState.settings.currencyLabel)
+    }
+    var taxPercentText by remember(uiState.settings.defaultTaxPercent) {
+        mutableStateOf(uiState.settings.defaultTaxPercent.toInt().toString())
     }
     var themeMode by remember(uiState.settings.themeMode) {
         mutableStateOf(uiState.settings.themeMode)
@@ -105,7 +112,7 @@ fun SyncAndSettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Primary Local Sync Card (Quick Share / Bluetooth)
+        // Primary Local Sync Card (Quick Share / Bluetooth + Delta Sync)
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -147,45 +154,84 @@ fun SyncAndSettingsScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "مزامنة فورية بين أجهزة الورشة دون إنترنت",
+                                    text = "مزامنة سريعة أو تفاضلية (Delta) عبر Quick Share والبلوتوث",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.8f)
                                 )
                             }
                         }
 
-                        Text(
-                            text = "أرسل ملف المزامنة الذكي عبر Quick Share أو البلوتوث إلى جهاز الفني أو الاستقبال. عند استلام الملف، افتحه مباشرة لتطبيق الدمج الذكي حسب أحدث تعديل.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.9f)
-                        )
-
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = Color.White.copy(alpha = 0.12f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "المواعيد: ${uiState.appointments.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "الإصلاحات: ${uiState.repairOrders.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White
+                                    )
+                                }
                                 Text(
-                                    text = "المواعيد المحلية: ${uiState.appointments.size}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "أوامر الإصلاح: ${uiState.repairOrders.size}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White
+                                    text = if (uiState.settings.lastSyncTimestamp > 0L) {
+                                        "آخر مزامنة: ${ArabicFormatters.formatDateTime(uiState.settings.lastSyncTimestamp)}"
+                                    } else {
+                                        "لم تُجرَ مزامنة بعد على هذا الجهاز"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f)
                                 )
                             }
                         }
 
+                        Text(
+                            text = "نطاق التصدير للمشاركة:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SyncScope.entries.forEach { scope ->
+                                FilterChip(
+                                    selected = selectedScope == scope,
+                                    onClick = { selectedScope = scope },
+                                    label = { Text(scope.arabicLabel) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = RacingOrange,
+                                        selectedLabelColor = Color.White,
+                                        labelColor = Color.White.copy(alpha = 0.85f)
+                                    ),
+                                    modifier = Modifier.testTag("sync_scope_${scope.name}")
+                                )
+                            }
+                        }
+                        Text(
+                            text = selectedScope.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.82f)
+                        )
+
                         Button(
-                            onClick = onShareViaQuickShareOrBluetooth,
+                            onClick = { onShareViaQuickShareOrBluetooth(selectedScope) },
                             enabled = !uiState.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = RacingOrange),
                             modifier = Modifier
@@ -195,7 +241,7 @@ fun SyncAndSettingsScreen(
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = stringResource(R.string.action_share_sync),
+                                text = "إرسال (${selectedScope.arabicLabel})",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
@@ -282,7 +328,7 @@ fun SyncAndSettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(
-                            text = "إعدادات الورشة والجهاز",
+                            text = "إعدادات الورشة والفوترة",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -291,7 +337,7 @@ fun SyncAndSettingsScreen(
                     OutlinedTextField(
                         value = workshopName,
                         onValueChange = { workshopName = it },
-                        label = { Text("اسم الورشة (يظهر في التقارير والمزامنة)") },
+                        label = { Text("اسم الورشة (يظهر في الفواتير والمزامنة)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -305,12 +351,20 @@ fun SyncAndSettingsScreen(
                             onValueChange = { deviceLabel = it },
                             label = { Text("اسم هذا الجهاز") },
                             singleLine = true,
-                            modifier = Modifier.weight(1.4f)
+                            modifier = Modifier.weight(1.3f)
                         )
                         OutlinedTextField(
                             value = currencyLabel,
                             onValueChange = { currencyLabel = it },
                             label = { Text("العملة") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                        OutlinedTextField(
+                            value = taxPercentText,
+                            onValueChange = { taxPercentText = it },
+                            label = { Text("الضريبة %") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(0.7f)
                         )
@@ -339,11 +393,12 @@ fun SyncAndSettingsScreen(
                         Button(
                             onClick = {
                                 onSaveSettings(
-                                    WorkshopSettings(
+                                    uiState.settings.copy(
                                         workshopName = workshopName,
                                         deviceLabel = deviceLabel,
                                         currencyLabel = currencyLabel,
-                                        themeMode = themeMode
+                                        themeMode = themeMode,
+                                        defaultTaxPercent = taxPercentText.toDoubleOrNull() ?: 15.0
                                     )
                                 )
                             },

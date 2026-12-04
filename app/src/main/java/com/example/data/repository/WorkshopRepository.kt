@@ -2,10 +2,14 @@ package com.example.data.repository
 
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppointmentEntity
+import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.SyncLogEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.model.AppointmentStatus
+import com.example.model.InspectionPhotoItem
+import com.example.model.InvoiceCalculator
+import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
@@ -48,8 +52,17 @@ class WorkshopRepository(private val database: AppDatabase) {
     suspend fun saveRepairOrder(order: RepairOrderEntity): Long {
         val now = System.currentTimeMillis()
         val code = order.orderCode.ifBlank { generateOrderCode(now) }
+        val tasks = TaskItemsCodec.decode(order.partsJson)
+        val totals = InvoiceCalculator.calculate(
+            tasks = tasks,
+            laborCost = order.laborCost,
+            discountAmount = order.discountAmount,
+            taxRatePercent = order.taxRatePercent,
+            paidAmount = order.paidAmount
+        )
         val toSave = order.copy(
             orderCode = code,
+            paymentStatus = totals.computedPaymentStatus,
             updatedAt = now,
             startedAt = if (order.id == 0L) now else order.startedAt,
             stageUpdatedAt = if (order.id == 0L) now else order.stageUpdatedAt
@@ -66,7 +79,6 @@ class WorkshopRepository(private val database: AppDatabase) {
                 updatedAt = now
             )
         )
-        // Automatically update linked appointment if present
         order.appointmentUuid?.let { apptUuid ->
             appointmentDao.getBySyncUuid(apptUuid)?.let { linked ->
                 val mappedStatus = when (newStage) {
@@ -80,19 +92,50 @@ class WorkshopRepository(private val database: AppDatabase) {
         }
     }
 
-    suspend fun updateRepairTasks(
+    suspend fun updateRepairTasksAndBilling(
         order: RepairOrderEntity,
         tasks: List<RepairTaskItem>,
         laborCost: Double = order.laborCost,
-        mechanicNotes: String = order.mechanicNotes
+        discountAmount: Double = order.discountAmount,
+        taxRatePercent: Double = order.taxRatePercent,
+        paidAmount: Double = order.paidAmount,
+        mechanicNotes: String = order.mechanicNotes,
+        vinNumber: String = order.vinNumber,
+        mileageKm: Int = order.mileageKm,
+        nextServiceKm: Int = order.nextServiceKm,
+        warrantyDays: Int = order.warrantyDays
     ) {
         val now = System.currentTimeMillis()
+        val totals = InvoiceCalculator.calculate(
+            tasks = tasks,
+            laborCost = laborCost,
+            discountAmount = discountAmount,
+            taxRatePercent = taxRatePercent,
+            paidAmount = paidAmount
+        )
         repairOrderDao.update(
             order.copy(
                 partsJson = TaskItemsCodec.encode(tasks),
-                laborCost = laborCost,
+                laborCost = laborCost.coerceAtLeast(0.0),
+                discountAmount = totals.discountAmount,
+                taxRatePercent = totals.taxRatePercent,
+                paidAmount = totals.paidAmount,
+                paymentStatus = totals.computedPaymentStatus,
                 mechanicNotes = mechanicNotes,
+                vinNumber = vinNumber.trim(),
+                mileageKm = mileageKm.coerceAtLeast(0),
+                nextServiceKm = nextServiceKm.coerceAtLeast(0),
+                warrantyDays = warrantyDays.coerceAtLeast(0),
                 updatedAt = now
+            )
+        )
+    }
+
+    suspend fun updateRepairPhotos(order: RepairOrderEntity, photos: List<InspectionPhotoItem>) {
+        repairOrderDao.update(
+            order.copy(
+                photosJson = PhotoItemsCodec.encode(photos),
+                updatedAt = System.currentTimeMillis()
             )
         )
     }
@@ -104,7 +147,8 @@ class WorkshopRepository(private val database: AppDatabase) {
     suspend fun convertAppointmentToRepairOrder(
         appointment: AppointmentEntity,
         bayNumber: String = "رافعة 1",
-        technicianName: String = "الفني المناوب"
+        technicianName: String = "الفني المناوب",
+        defaultTaxPercent: Double = 15.0
     ): Long {
         val now = System.currentTimeMillis()
         val initialTasks = listOf(
@@ -114,6 +158,13 @@ class WorkshopRepository(private val database: AppDatabase) {
                 cost = appointment.estimatedCost,
                 isDone = false
             )
+        )
+        val totals = InvoiceCalculator.calculate(
+            tasks = initialTasks,
+            laborCost = 0.0,
+            discountAmount = 0.0,
+            taxRatePercent = defaultTaxPercent,
+            paidAmount = 0.0
         )
         val order = RepairOrderEntity(
             orderCode = generateOrderCode(now),
@@ -130,6 +181,8 @@ class WorkshopRepository(private val database: AppDatabase) {
             mechanicNotes = appointment.notes,
             partsJson = TaskItemsCodec.encode(initialTasks),
             laborCost = 0.0,
+            taxRatePercent = defaultTaxPercent,
+            paymentStatus = totals.computedPaymentStatus,
             startedAt = now,
             stageUpdatedAt = now,
             updatedAt = now
@@ -162,8 +215,12 @@ class WorkshopRepository(private val database: AppDatabase) {
 
     suspend fun upsertRepairOrderBySyncUuid(incoming: RepairOrderEntity) {
         val existing = repairOrderDao.getBySyncUuid(incoming.syncUuid)
+        // Preserve local inspection photos path if incoming doesn't carry local files
         val merged = if (existing != null) {
-            incoming.copy(id = existing.id)
+            incoming.copy(
+                id = existing.id,
+                photosJson = if (incoming.photosJson == "[]") existing.photosJson else incoming.photosJson
+            )
         } else {
             incoming.copy(id = 0)
         }
@@ -275,6 +332,14 @@ class WorkshopRepository(private val database: AppDatabase) {
                     )
                 ),
                 laborCost = 220.0,
+                vinNumber = "JTHBZ1BL7MA048219",
+                mileageKm = 74500,
+                nextServiceKm = 85000,
+                warrantyDays = 90,
+                discountAmount = 50.0,
+                taxRatePercent = 15.0,
+                paidAmount = 500.0,
+                paymentStatus = PaymentStatus.PARTIAL,
                 startedAt = now - 95 * 60 * 1000L,
                 stageUpdatedAt = now - 28 * 60 * 1000L,
                 estimatedCompletionAt = now + 90 * 60 * 1000L,
@@ -299,6 +364,13 @@ class WorkshopRepository(private val database: AppDatabase) {
                     )
                 ),
                 laborCost = 300.0,
+                vinNumber = "JN8AY2NY9K9321104",
+                mileageKm = 132000,
+                nextServiceKm = 142000,
+                warrantyDays = 60,
+                taxRatePercent = 15.0,
+                paidAmount = 0.0,
+                paymentStatus = PaymentStatus.UNPAID,
                 startedAt = now - 4 * 3600 * 1000L,
                 stageUpdatedAt = now - 75 * 60 * 1000L,
                 estimatedCompletionAt = now + 4 * 3600 * 1000L,
@@ -324,10 +396,46 @@ class WorkshopRepository(private val database: AppDatabase) {
                     )
                 ),
                 laborCost = 80.0,
+                mileageKm = 40200,
+                nextServiceKm = 50200,
+                warrantyDays = 30,
+                taxRatePercent = 15.0,
+                paidAmount = 523.25,
+                paymentStatus = PaymentStatus.PAID,
                 startedAt = now - 3 * 3600 * 1000L,
                 stageUpdatedAt = now - 12 * 60 * 1000L,
                 estimatedCompletionAt = now,
                 updatedAt = now - 12 * 60 * 1000L
+            ),
+            RepairOrderEntity(
+                orderCode = "WO-3910",
+                customerName = "عبدالله الحربي",
+                customerPhone = "0567743312",
+                vehicleMakeModel = "لكزس ES350 2021",
+                plateNumber = "أ م ن 5510",
+                bayNumber = "رافعة 1",
+                technicianName = "م. طارق",
+                stage = RepairStage.DELIVERED,
+                priority = RepairPriority.NORMAL,
+                issueSummary = "صيانة دورية 60,000 كم وتبديل فلاتر",
+                mechanicNotes = "تم التسليم بحالة ممتازة",
+                partsJson = TaskItemsCodec.encode(
+                    listOf(
+                        RepairTaskItem("t9", "زيت محرك + فلتر", 280.0, true),
+                        RepairTaskItem("t10", "فلتر هواء ومكيف", 170.0, true)
+                    )
+                ),
+                laborCost = 120.0,
+                vinNumber = "JTHBZ1BL7MA048219",
+                mileageKm = 61200,
+                nextServiceKm = 71200,
+                warrantyDays = 90,
+                taxRatePercent = 15.0,
+                paidAmount = 655.50,
+                paymentStatus = PaymentStatus.PAID,
+                startedAt = now - 35L * 24 * 3600 * 1000L,
+                stageUpdatedAt = now - 35L * 24 * 3600 * 1000L,
+                updatedAt = now - 35L * 24 * 3600 * 1000L
             )
         )
 

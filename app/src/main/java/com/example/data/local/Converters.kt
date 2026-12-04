@@ -2,6 +2,8 @@ package com.example.data.local
 
 import androidx.room.TypeConverter
 import com.example.model.AppointmentStatus
+import com.example.model.InspectionPhotoItem
+import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
@@ -33,6 +35,13 @@ class Converters {
         runCatching { RepairPriority.valueOf(value) }.getOrDefault(RepairPriority.NORMAL)
 
     @TypeConverter
+    fun fromPaymentStatus(value: PaymentStatus): String = value.name
+
+    @TypeConverter
+    fun toPaymentStatus(value: String): PaymentStatus =
+        runCatching { PaymentStatus.valueOf(value) }.getOrDefault(PaymentStatus.UNPAID)
+
+    @TypeConverter
     fun fromSyncDirection(value: SyncDirection): String = value.name
 
     @TypeConverter
@@ -54,6 +63,24 @@ object TaskItemsCodec {
     }
 
     fun encode(items: List<RepairTaskItem>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object PhotoItemsCodec {
+    private val moshi: Moshi = Moshi.Builder()
+        .addLast(KotlinJsonAdapterFactory())
+        .build()
+
+    private val listType = Types.newParameterizedType(List::class.java, InspectionPhotoItem::class.java)
+    private val adapter = moshi.adapter<List<InspectionPhotoItem>>(listType)
+
+    fun decode(json: String): List<InspectionPhotoItem> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<InspectionPhotoItem>): String {
         return runCatching { adapter.toJson(items) }.getOrDefault("[]")
     }
 }
