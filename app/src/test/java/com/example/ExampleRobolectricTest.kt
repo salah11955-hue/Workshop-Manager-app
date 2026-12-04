@@ -5,9 +5,19 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.core.content.FileProvider
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppDatabase
+import com.example.data.local.InventoryPartEntity
+import com.example.data.local.RepairOrderEntity
+import com.example.data.local.TaskItemsCodec
+import com.example.data.repository.WorkshopRepository
 import com.example.invoice.InvoicePdfGenerator
+import com.example.model.OrderType
+import com.example.model.RepairTaskItem
 import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -66,5 +76,91 @@ class ExampleRobolectricTest {
     val subject = inner?.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
     assertTrue(subject.contains("WO-1"))
     assertTrue(!subject.contains("احتراف"))
+  }
+
+  @Test
+  fun `invoice pdf helpers multiply quantities and trigger continuation pages for 18+ items`() {
+    val taskQty3 = RepairTaskItem(
+      id = "task-2",
+      title = "بواجي إيريديوم أصلية",
+      cost = 45.0,
+      isDone = true,
+      quantity = 3
+    )
+    assertEquals(135.0, InvoicePdfGenerator.computeTaskRowTotal(taskQty3), 0.001)
+    assertEquals("✓ بواجي إيريديوم أصلية (×3)", InvoicePdfGenerator.formatTaskRowTitle(taskQty3))
+
+    // Simulate vertical cursor from first item start (around y=410) through 20 rows
+    var y = 410f
+    var pageTransitions = 0
+    repeat(20) {
+      if (InvoicePdfGenerator.shouldStartContinuationPage(y, reserveSummaryBox = false)) {
+        pageTransitions++
+        y = 90f
+      }
+      y += 20f
+    }
+    assertTrue("Expected at least 1 page continuation for 20 rows", pageTransitions >= 1)
+    assertTrue(InvoicePdfGenerator.shouldStartContinuationPage(700f, reserveSummaryBox = true))
+  }
+
+  @Test
+  fun `repository prevents duplicate catalog seeding and syncs stock on estimate conversion and delete`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+
+      repo.seedHyundaiFordCatalogDefaults()
+      val countAfterFirst = repo.activeInventoryParts.first().size
+      val packagesAfterFirst = repo.activeServicePackages.first().size
+      val techsAfterFirst = repo.activeTechnicians.first().size
+      repo.seedHyundaiFordCatalogDefaults()
+      assertEquals(countAfterFirst, repo.activeInventoryParts.first().size)
+      assertEquals(packagesAfterFirst, repo.activeServicePackages.first().size)
+      assertEquals(techsAfterFirst, repo.activeTechnicians.first().size)
+
+      val testPart = InventoryPartEntity(
+        syncUuid = "part-stock-test",
+        partNumber = "TEST-500",
+        name = "فلتر اختبار",
+        brand = "Motorcraft",
+        quantityOnHand = 10,
+        minStockLevel = 2,
+        costPrice = 20.0,
+        sellingPrice = 40.0
+      )
+      repo.saveInventoryPart(testPart)
+
+      val estimateId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "EST-500",
+          orderType = OrderType.ESTIMATE,
+          customerName = "ماجد",
+          customerPhone = "0500001111",
+          vehicleMakeModel = "فورد توروس",
+          plateNumber = "س د 500",
+          issueSummary = "تغيير فلتر"
+        )
+      )
+      val savedEstimate = repo.activeRepairOrders.first().first { it.id == estimateId }
+      repo.addInventoryPartTaskToOrder(savedEstimate, testPart, quantity = 3)
+
+      // Stock remains 10 while order is still an ESTIMATE
+      assertEquals(10, db.inventoryPartDao().findByPartNumber("TEST-500")?.quantityOnHand)
+
+      // Converting ESTIMATE -> REPAIR_ORDER deducts 3 units => 7
+      val updatedEstimate = repo.activeRepairOrders.first().first { it.id == estimateId }
+      repo.convertEstimateToRepairOrder(updatedEstimate)
+      assertEquals(7, db.inventoryPartDao().findByPartNumber("TEST-500")?.quantityOnHand)
+
+      // Soft-deleting active REPAIR_ORDER restores 3 units => 10
+      repo.deleteRepairOrder(estimateId)
+      assertEquals(10, db.inventoryPartDao().findByPartNumber("TEST-500")?.quantityOnHand)
+    } finally {
+      db.close()
+    }
   }
 }

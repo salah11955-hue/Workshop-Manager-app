@@ -412,6 +412,37 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun replaceInspectionPhoto(order: RepairOrderEntity, oldPhotoId: String, newUri: Uri) {
+        viewModelScope.launch {
+            isBusy.value = true
+            try {
+                val context = getApplication<Application>()
+                val current = PhotoItemsCodec.decode(order.photosJson)
+                val target = current.find { it.id == oldPhotoId } ?: return@launch
+                val replacement = withContext(Dispatchers.IO) {
+                    PhotoStorageManager.savePickedPhoto(
+                        context = context,
+                        sourceUri = newUri,
+                        phase = target.phase,
+                        caption = target.caption
+                    ).getOrNull()
+                }
+                if (replacement != null) {
+                    val updated = current.map { if (it.id == oldPhotoId) replacement else it }
+                    repository.updateRepairPhotos(order, updated)
+                    withContext(Dispatchers.IO) {
+                        PhotoStorageManager.deletePhotoFile(target.filePath)
+                    }
+                    _events.emit(WorkshopUiEvent.ShowMessage("تم استبدال الصورة بنجاح (${target.phase.arabicLabel})"))
+                } else {
+                    _events.emit(WorkshopUiEvent.ShowMessage("تعذر حفظ الصورة البديلة"))
+                }
+            } finally {
+                isBusy.value = false
+            }
+        }
+    }
+
     fun deleteRepairOrder(id: Long) {
         viewModelScope.launch {
             repository.deleteRepairOrder(id)

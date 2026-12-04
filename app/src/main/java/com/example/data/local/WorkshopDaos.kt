@@ -176,6 +176,9 @@ interface InventoryPartDao {
     @Query("SELECT * FROM inventory_parts WHERE syncUuid = :uuid LIMIT 1")
     suspend fun getBySyncUuid(uuid: String): InventoryPartEntity?
 
+    @Query("SELECT * FROM inventory_parts WHERE isDeleted = 0 AND UPPER(partNumber) = UPPER(:partNumber) LIMIT 1")
+    suspend fun findByPartNumber(partNumber: String): InventoryPartEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrReplace(entity: InventoryPartEntity): Long
 
@@ -203,6 +206,9 @@ interface ServicePackageDao {
     @Query("SELECT * FROM service_packages WHERE syncUuid = :uuid LIMIT 1")
     suspend fun getBySyncUuid(uuid: String): ServicePackageEntity?
 
+    @Query("SELECT * FROM service_packages WHERE isDeleted = 0 AND title = :title LIMIT 1")
+    suspend fun findByTitle(title: String): ServicePackageEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrReplace(entity: ServicePackageEntity): Long
 
@@ -226,6 +232,9 @@ interface TechnicianDao {
 
     @Query("SELECT * FROM technicians WHERE syncUuid = :uuid LIMIT 1")
     suspend fun getBySyncUuid(uuid: String): TechnicianEntity?
+
+    @Query("SELECT * FROM technicians WHERE isDeleted = 0 AND name = :name LIMIT 1")
+    suspend fun findByName(name: String): TechnicianEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrReplace(entity: TechnicianEntity): Long

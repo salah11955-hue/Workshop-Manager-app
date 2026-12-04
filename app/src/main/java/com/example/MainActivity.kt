@@ -237,14 +237,16 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                         )
                     },
                     actions = {
-                        IconButton(
-                            onClick = { viewModel.shareSyncViaQuickShareOrBluetooth() },
-                            modifier = Modifier.testTag("topbar_quick_sync_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = stringResource(R.string.action_share_sync)
-                            )
+                        if (uiState.settings.activeRole != com.example.model.UserRole.TECHNICIAN) {
+                            IconButton(
+                                onClick = { viewModel.shareSyncViaQuickShareOrBluetooth() },
+                                modifier = Modifier.testTag("topbar_quick_sync_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = stringResource(R.string.action_share_sync)
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -519,6 +521,9 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             onRemoveTask = { taskId -> viewModel.removeTaskItem(selectedRepairOrder, taskId) },
             onAttachPhotos = { uris, phase ->
                 viewModel.attachInspectionPhotos(selectedRepairOrder, uris, phase)
+            },
+            onReplacePhoto = { photoId, newUri ->
+                viewModel.replaceInspectionPhoto(selectedRepairOrder, photoId, newUri)
             },
             onRemovePhoto = { photoId ->
                 viewModel.removeInspectionPhoto(selectedRepairOrder, photoId)

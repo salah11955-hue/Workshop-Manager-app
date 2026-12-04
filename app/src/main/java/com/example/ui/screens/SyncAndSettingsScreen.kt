@@ -119,13 +119,32 @@ fun SyncAndSettingsScreen(
     var showPinPromptForAdmin by rememberSaveable { mutableStateOf(false) }
     var unlockAttemptPin by rememberSaveable { mutableStateOf("") }
 
+    val isTechnician = uiState.settings.activeRole == com.example.model.UserRole.TECHNICIAN
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (isTechnician) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "تم إخفاء النسخ الاحتياطي والمزامنة وإعدادات الورشة في وضع «الفني». يمكنك التبديل لوضع الإدارة من الأسفل.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+
         // Dedicated On-Device Backup & Restore Card (Direct Save to Chosen Location - No Share Sheet)
-        item {
+        if (!isTechnician) {
+            item {
             Card(
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -369,6 +388,7 @@ fun SyncAndSettingsScreen(
                 }
             }
         }
+        }
 
         // Local Role & PIN Lock Card
         item {
@@ -450,6 +470,7 @@ fun SyncAndSettingsScreen(
         }
 
         // Workshop Identity & App Settings
+        if (!isTechnician) {
         item {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -626,9 +647,10 @@ fun SyncAndSettingsScreen(
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             }
-        } else {
-            items(uiState.syncLogs, key = { it.id }) { log ->
-                SyncLogCard(log = log)
+            } else {
+                items(uiState.syncLogs, key = { it.id }) { log ->
+                    SyncLogCard(log = log)
+                }
             }
         }
     }
@@ -722,6 +744,7 @@ fun SyncPreviewDialog(
     onDismiss: () -> Unit,
     onConfirm: (SyncMergeMode) -> Unit
 ) {
+    val isPartialBundle = preview.bundle.syncScope != SyncScope.FULL.name
     var selectedMode by rememberSaveable { mutableStateOf(SyncMergeMode.SMART_LATEST_WINS) }
 
     AlertDialog(
@@ -767,6 +790,9 @@ fun SyncPreviewDialog(
                     Text("• مواعيد محدّثة: ${preview.updatedAppointments}", style = MaterialTheme.typography.bodyMedium)
                     Text("• أوامر إصلاح جديدة: ${preview.newRepairOrders}", style = MaterialTheme.typography.bodyMedium)
                     Text("• أوامر إصلاح محدّثة: ${preview.updatedRepairOrders}", style = MaterialTheme.typography.bodyMedium)
+                    if (preview.additionalRecordsCount > 0) {
+                        Text("• سجلات العملاء والمخزون والمصاريف: ${preview.additionalRecordsCount}", style = MaterialTheme.typography.bodyMedium)
+                    }
                     Text(
                         "• سجلات متطابقة/أقدم سيتم تخطيها: ${preview.skippedOlderOrSame}",
                         style = MaterialTheme.typography.bodySmall,
@@ -774,12 +800,22 @@ fun SyncPreviewDialog(
                     )
                 }
 
+                if (isPartialBundle) {
+                    Text(
+                        text = "تنبيه: هذا ملف مزامنة جزئية، لذا يتم تطبيق «الدمج الذكي» فقط لحماية سجلات العملاء والمخزون.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
                 HorizontalDivider()
 
                 Text("طريقة الدمج:", style = MaterialTheme.typography.labelLarge)
                 SyncMergeMode.entries.forEach { mode ->
+                    val modeAllowed = !isPartialBundle || mode == SyncMergeMode.SMART_LATEST_WINS
                     Surface(
-                        onClick = { selectedMode = mode },
+                        onClick = { if (modeAllowed) selectedMode = mode },
+                        enabled = modeAllowed,
                         shape = MaterialTheme.shapes.small,
                         color = if (selectedMode == mode) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
                         else Color.Transparent
@@ -792,14 +828,19 @@ fun SyncPreviewDialog(
                         ) {
                             RadioButton(
                                 selected = selectedMode == mode,
-                                onClick = { selectedMode = mode }
+                                enabled = modeAllowed,
+                                onClick = { if (modeAllowed) selectedMode = mode }
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(mode.arabicLabel, style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    mode.arabicLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (modeAllowed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                )
                                 Text(
                                     mode.description,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (modeAllowed) 1f else 0.5f)
                                 )
                             }
                         }

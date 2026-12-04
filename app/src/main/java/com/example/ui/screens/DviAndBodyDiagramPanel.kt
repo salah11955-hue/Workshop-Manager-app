@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CarCrash
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -39,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,12 +50,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.DamageSeverity
-import com.example.model.DefaultDviChecklist
 import com.example.model.DviCheckItem
 import com.example.model.DviCondition
 import com.example.model.VehicleDamageMarker
@@ -62,26 +66,23 @@ import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.RacingOrange
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusAmberBg
-import com.example.ui.theme.StatusEmerald
-import com.example.ui.theme.StatusEmeraldBg
+import com.example.ui.theme.StatusBlue
 import com.example.ui.theme.StatusCrimson
 import com.example.ui.theme.StatusCrimsonBg
+import com.example.ui.theme.StatusEmerald
+import com.example.ui.theme.StatusEmeraldBg
 import java.util.UUID
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DviAndBodyDiagramPanel(
-    initialDvi: List<DviCheckItem>,
-    initialMarkers: List<VehicleDamageMarker>,
+    dviList: List<DviCheckItem>,
+    markers: List<VehicleDamageMarker>,
+    onDviChange: (List<DviCheckItem>) -> Unit,
+    onMarkersChange: (List<VehicleDamageMarker>) -> Unit,
     onSaveDviAndDamage: (List<DviCheckItem>, List<VehicleDamageMarker>) -> Unit,
     onExportDviPdf: () -> Unit
 ) {
-    var dviList by remember(initialDvi) {
-        mutableStateOf(
-            if (initialDvi.isNotEmpty()) initialDvi else DefaultDviChecklist.standardPoints()
-        )
-    }
-    var markers by remember(initialMarkers) { mutableStateOf(initialMarkers) }
     var editingZone by rememberSaveable { mutableStateOf<VehicleZone?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -98,82 +99,230 @@ fun DviAndBodyDiagramPanel(
             )
         }
         Text(
-            text = "اختر أي منطقة لتسجيل خدش أو صدمة أو ملاحظة دهان قبل البدء بالعمل:",
+            text = "اضغط مباشرة على أي جزء من رسم السيارة أو اختر المنطقة من الأسفل لتسجيل الخدوش والصدمات:",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        // Visual Car Silhouette Diagram reflecting marked damage zones
+        // High-contrast interactive top-down Car Schematic
         Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFFF8FAFC),
+            border = BorderStroke(1.5.dp, NavyDeep.copy(alpha = 0.25f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(175.dp)
+                .height(256.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(12.dp),
-                contentAlignment = Alignment.Center
+                    .padding(10.dp)
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val carW = size.width * 0.46f
-                    val carH = size.height * 0.88f
-                    val left = (size.width - carW) / 2f
-                    val top = (size.height - carH) / 2f
+                // Interactive Canvas Vehicle Top-Down Blueprint
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures { tapOffset ->
+                                val w = size.width.toFloat()
+                                val h = size.height.toFloat()
+                                val carW = (w * 0.44f).coerceAtMost(210f)
+                                val left = (w - carW) / 2f
+                                val right = left + carW
+                                val relY = tapOffset.y / h.coerceAtLeast(1f)
+                                val zone = when {
+                                    tapOffset.x < left + carW * 0.16f && relY in 0.22f..0.78f -> VehicleZone.LEFT_SIDE
+                                    tapOffset.x > right - carW * 0.16f && relY in 0.22f..0.78f -> VehicleZone.RIGHT_SIDE
+                                    relY < 0.13f -> VehicleZone.FRONT_BUMPER
+                                    relY < 0.27f -> VehicleZone.HOOD
+                                    relY < 0.40f -> VehicleZone.WINDSHIELD
+                                    relY < 0.65f -> VehicleZone.ROOF
+                                    relY < 0.85f -> VehicleZone.REAR_TRUNK
+                                    else -> VehicleZone.REAR_BUMPER
+                                }
+                                editingZone = zone
+                            }
+                        }
+                ) {
+                    val w = size.width
+                    val h = size.height
 
-                    // Car body outline
-                    drawRoundRect(
-                        color = Color(0xFF94A3B8).copy(alpha = 0.25f),
-                        topLeft = Offset(left, top),
-                        size = Size(carW, carH),
-                        cornerRadius = CornerRadius(24f, 24f)
-                    )
-                    drawRoundRect(
-                        color = NavyDeep,
-                        topLeft = Offset(left, top),
-                        size = Size(carW, carH),
-                        cornerRadius = CornerRadius(24f, 24f),
-                        style = Stroke(width = 3.5f)
-                    )
-                    // Windshield & Rear glass lines
-                    drawRoundRect(
-                        color = Color(0xFF334155).copy(alpha = 0.3f),
-                        topLeft = Offset(left + carW * 0.14f, top + carH * 0.24f),
-                        size = Size(carW * 0.72f, carH * 0.14f),
-                        cornerRadius = CornerRadius(8f, 8f)
-                    )
-                    drawRoundRect(
-                        color = Color(0xFF334155).copy(alpha = 0.3f),
-                        topLeft = Offset(left + carW * 0.14f, top + carH * 0.62f),
-                        size = Size(carW * 0.72f, carH * 0.14f),
-                        cornerRadius = CornerRadius(8f, 8f)
+                    // Blueprint grid lines
+                    val gridColor = Color(0xFFCBD5E1).copy(alpha = 0.45f)
+                    val cols = 8
+                    val rows = 8
+                    for (i in 1 until cols) {
+                        val x = w * i / cols
+                        drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+                    }
+                    for (j in 1 until rows) {
+                        val y = h * j / rows
+                        drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
+                    }
+
+                    val carW = (w * 0.42f).coerceIn(115f, 200f)
+                    val carH = h * 0.84f
+                    val left = (w - carW) / 2f
+                    val top = (h - carH) / 2f
+                    val right = left + carW
+                    val bottom = top + carH
+                    val centerX = w / 2f
+
+                    // 4 Tires (protruding left and right)
+                    val tirePaintColor = Color(0xFF1E293B)
+                    val tireW = carW * 0.10f
+                    val tireH = carH * 0.16f
+                    val frontTireY = top + carH * 0.16f
+                    val rearTireY = bottom - carH * 0.30f
+                    drawRoundRect(tirePaintColor, Offset(left - tireW * 0.55f, frontTireY), Size(tireW, tireH), CornerRadius(6f, 6f))
+                    drawRoundRect(tirePaintColor, Offset(right - tireW * 0.45f, frontTireY), Size(tireW, tireH), CornerRadius(6f, 6f))
+                    drawRoundRect(tirePaintColor, Offset(left - tireW * 0.55f, rearTireY), Size(tireW, tireH), CornerRadius(6f, 6f))
+                    drawRoundRect(tirePaintColor, Offset(right - tireW * 0.45f, rearTireY), Size(tireW, tireH), CornerRadius(6f, 6f))
+
+                    // Side Mirrors
+                    val mirrorY = top + carH * 0.33f
+                    val mirrorW = carW * 0.11f
+                    val mirrorH = carH * 0.055f
+                    drawRoundRect(NavyDeep, Offset(left - mirrorW * 0.8f, mirrorY), Size(mirrorW, mirrorH), CornerRadius(5f, 5f))
+                    drawRoundRect(NavyDeep, Offset(right - mirrorW * 0.2f, mirrorY), Size(mirrorW, mirrorH), CornerRadius(5f, 5f))
+
+                    // Main Vehicle Body Silhouette (Sculpted Top-Down)
+                    val bodyPath = Path().apply {
+                        moveTo(left + carW * 0.18f, top)
+                        lineTo(right - carW * 0.18f, top)
+                        quadraticTo(right, top, right, top + carH * 0.10f)
+                        lineTo(right, bottom - carH * 0.08f)
+                        quadraticTo(right, bottom, right - carW * 0.16f, bottom)
+                        lineTo(left + carW * 0.16f, bottom)
+                        quadraticTo(left, bottom, left, bottom - carH * 0.08f)
+                        lineTo(left, top + carH * 0.10f)
+                        quadraticTo(left, top, left + carW * 0.18f, top)
+                        close()
+                    }
+                    drawPath(path = bodyPath, color = Color(0xFFE2E8F0))
+                    drawPath(path = bodyPath, color = NavyDeep, style = Stroke(width = 3.5f))
+
+                    // Front Headlights (warm amber/white) & Grille
+                    val lightW = carW * 0.18f
+                    val lightH = carH * 0.045f
+                    drawRoundRect(Color(0xFFF59E0B), Offset(left + carW * 0.08f, top + 4f), Size(lightW, lightH), CornerRadius(6f, 6f))
+                    drawRoundRect(Color(0xFFF59E0B), Offset(right - carW * 0.08f - lightW, top + 4f), Size(lightW, lightH), CornerRadius(6f, 6f))
+                    drawLine(
+                        color = NavyDeep.copy(alpha = 0.55f),
+                        start = Offset(centerX - carW * 0.16f, top + 6f),
+                        end = Offset(centerX + carW * 0.16f, top + 6f),
+                        strokeWidth = 3f,
+                        cap = StrokeCap.Round
                     )
 
-                    // Highlight any marked damage zones on diagram
+                    // Hood crease lines
+                    drawLine(NavyDeep.copy(alpha = 0.35f), Offset(left + carW * 0.24f, top + carH * 0.08f), Offset(left + carW * 0.20f, top + carH * 0.27f), 1.8f)
+                    drawLine(NavyDeep.copy(alpha = 0.35f), Offset(right - carW * 0.24f, top + carH * 0.08f), Offset(right - carW * 0.20f, top + carH * 0.27f), 1.8f)
+
+                    // Windshield
+                    val windshieldPath = Path().apply {
+                        moveTo(left + carW * 0.16f, top + carH * 0.27f)
+                        lineTo(right - carW * 0.16f, top + carH * 0.27f)
+                        lineTo(right - carW * 0.12f, top + carH * 0.41f)
+                        lineTo(left + carW * 0.12f, top + carH * 0.41f)
+                        close()
+                    }
+                    drawPath(windshieldPath, Color(0xFF334155).copy(alpha = 0.78f))
+                    drawPath(windshieldPath, NavyDeep, style = Stroke(width = 2f))
+
+                    // Cabin Roof & Side Windows Outline
+                    drawRoundRect(
+                        color = Color(0xFFF1F5F9),
+                        topLeft = Offset(left + carW * 0.13f, top + carH * 0.42f),
+                        size = Size(carW * 0.74f, carH * 0.25f),
+                        cornerRadius = CornerRadius(10f, 10f)
+                    )
+                    drawRoundRect(
+                        color = NavyDeep.copy(alpha = 0.65f),
+                        topLeft = Offset(left + carW * 0.13f, top + carH * 0.42f),
+                        size = Size(carW * 0.74f, carH * 0.25f),
+                        cornerRadius = CornerRadius(10f, 10f),
+                        style = Stroke(width = 2f)
+                    )
+
+                    // Rear Glass
+                    val rearGlassPath = Path().apply {
+                        moveTo(left + carW * 0.14f, top + carH * 0.68f)
+                        lineTo(right - carW * 0.14f, top + carH * 0.68f)
+                        lineTo(right - carW * 0.18f, top + carH * 0.80f)
+                        lineTo(left + carW * 0.18f, top + carH * 0.80f)
+                        close()
+                    }
+                    drawPath(rearGlassPath, Color(0xFF334155).copy(alpha = 0.72f))
+                    drawPath(rearGlassPath, NavyDeep, style = Stroke(width = 2f))
+
+                    // Rear Taillights (crimson)
+                    drawRoundRect(StatusCrimson, Offset(left + carW * 0.08f, bottom - lightH - 4f), Size(lightW, lightH * 0.85f), CornerRadius(5f, 5f))
+                    drawRoundRect(StatusCrimson, Offset(right - carW * 0.08f - lightW, bottom - lightH - 4f), Size(lightW, lightH * 0.85f), CornerRadius(5f, 5f))
+
+                    // Highlight all marked damage zones on the car diagram
                     markers.forEach { marker ->
                         val color = when (marker.severity) {
                             DamageSeverity.SCRATCH -> StatusAmber
                             DamageSeverity.DENT -> RacingOrange
-                            DamageSeverity.PAINT -> Color(0xFF2563EB)
+                            DamageSeverity.PAINT -> StatusBlue
                             DamageSeverity.BROKEN -> StatusCrimson
                         }
                         val pos = when (marker.zoneId) {
-                            VehicleZone.FRONT_BUMPER.zoneId -> Offset(left + carW / 2f, top + 8f)
-                            VehicleZone.HOOD.zoneId -> Offset(left + carW / 2f, top + carH * 0.14f)
-                            VehicleZone.WINDSHIELD.zoneId -> Offset(left + carW / 2f, top + carH * 0.30f)
-                            VehicleZone.ROOF.zoneId -> Offset(left + carW / 2f, top + carH * 0.50f)
-                            VehicleZone.LEFT_SIDE.zoneId -> Offset(left + 6f, top + carH * 0.50f)
-                            VehicleZone.RIGHT_SIDE.zoneId -> Offset(left + carW - 6f, top + carH * 0.50f)
-                            VehicleZone.REAR_TRUNK.zoneId -> Offset(left + carW / 2f, top + carH * 0.84f)
-                            VehicleZone.REAR_BUMPER.zoneId -> Offset(left + carW / 2f, top + carH - 8f)
-                            else -> Offset(left + carW / 2f, top + carH / 2f)
+                            VehicleZone.FRONT_BUMPER.zoneId -> Offset(centerX, top + 10f)
+                            VehicleZone.HOOD.zoneId -> Offset(centerX, top + carH * 0.17f)
+                            VehicleZone.WINDSHIELD.zoneId -> Offset(centerX, top + carH * 0.34f)
+                            VehicleZone.ROOF.zoneId -> Offset(centerX, top + carH * 0.54f)
+                            VehicleZone.LEFT_SIDE.zoneId -> Offset(left + 4f, top + carH * 0.52f)
+                            VehicleZone.RIGHT_SIDE.zoneId -> Offset(right - 4f, top + carH * 0.52f)
+                            VehicleZone.REAR_TRUNK.zoneId -> Offset(centerX, top + carH * 0.86f)
+                            VehicleZone.REAR_BUMPER.zoneId -> Offset(centerX, bottom - 10f)
+                            else -> Offset(centerX, top + carH / 2f)
                         }
-                        drawCircle(color = color.copy(alpha = 0.35f), radius = 16f, center = pos)
-                        drawCircle(color = color, radius = 8f, center = pos)
+                        drawCircle(color = color.copy(alpha = 0.32f), radius = 18f, center = pos)
+                        drawCircle(color = Color.White, radius = 10f, center = pos)
+                        drawCircle(color = color, radius = 7.5f, center = pos)
                     }
+                }
+
+                // Clear directional reference labels on top of blueprint
+                Text(
+                    text = "▲ المقدمة",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NavyDeep,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+                Text(
+                    text = "▼ الخلف",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NavyDeep,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomStart)
+                )
+                Surface(
+                    color = NavyDeep.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    Text(
+                        text = "يسار",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NavyDeep,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Surface(
+                    color = NavyDeep.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    Text(
+                        text = "يمين",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NavyDeep,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
         }
@@ -218,7 +367,7 @@ fun DviAndBodyDiagramPanel(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = { markers = markers.filterNot { it.id == marker.id } },
+                            onClick = { onMarkersChange(markers.filterNot { it.id == marker.id }) },
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "إزالة", tint = StatusCrimson, modifier = Modifier.size(16.dp))
@@ -245,7 +394,7 @@ fun DviAndBodyDiagramPanel(
                 )
             }
             TextButton(onClick = {
-                dviList = dviList.map { it.copy(condition = DviCondition.GOOD) }
+                onDviChange(dviList.map { it.copy(condition = DviCondition.GOOD) })
             }) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
@@ -290,7 +439,7 @@ fun DviAndBodyDiagramPanel(
                                 selected = item.condition == cond,
                                 onClick = {
                                     val nextCond = if (item.condition == cond) DviCondition.UNCHECKED else cond
-                                    dviList = dviList.map { if (it.id == item.id) it.copy(condition = nextCond) else it }
+                                    onDviChange(dviList.map { if (it.id == item.id) it.copy(condition = nextCond) else it })
                                 },
                                 label = { Text(cond.arabicLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
@@ -333,12 +482,14 @@ fun DviAndBodyDiagramPanel(
             zone = zone,
             onDismiss = { editingZone = null },
             onSave = { severity, note ->
-                markers = markers + VehicleDamageMarker(
-                    id = UUID.randomUUID().toString(),
-                    zoneId = zone.zoneId,
-                    zoneLabel = zone.arabicLabel,
-                    severity = severity,
-                    note = note
+                onMarkersChange(
+                    markers + VehicleDamageMarker(
+                        id = UUID.randomUUID().toString(),
+                        zoneId = zone.zoneId,
+                        zoneLabel = zone.arabicLabel,
+                        severity = severity,
+                        note = note
+                    )
                 )
                 editingZone = null
             }

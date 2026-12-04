@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,24 +15,33 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,17 +64,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.CustomerEntity
 import com.example.data.local.PhotoItemsCodec
@@ -68,9 +89,11 @@ import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
+import com.example.media.PhotoStorageManager
 import com.example.model.DistanceUnit
 import com.example.model.InvoiceCalculator
 import com.example.model.OrderType
+import com.example.model.PhotoPhase
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.UserRole
@@ -90,6 +113,10 @@ import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusEmeraldBg
 import com.example.util.ArabicFormatters
 import com.example.util.VinDecoder
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RepairsScreen(
@@ -464,12 +491,77 @@ fun CreateRepairOrderDialog(
     var issueSummary by rememberSaveable { mutableStateOf("") }
     var laborCost by rememberSaveable { mutableStateOf("") }
     var isUrgent by rememberSaveable { mutableStateOf(false) }
+    var fuelLevelLabel by rememberSaveable { mutableStateOf("") }
+    var draftPhotosJson by rememberSaveable { mutableStateOf("[]") }
+    var activePickPhase by rememberSaveable { mutableStateOf(PhotoPhase.BEFORE) }
+    var replacingPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val draftPhotos = remember(draftPhotosJson) { PhotoItemsCodec.decode(draftPhotosJson) }
+    val previewPhoto = remember(draftPhotos, previewPhotoId) { draftPhotos.find { it.id == previewPhotoId } }
     val decodedVin = remember(vinNumber) { VinDecoder.decode(vinNumber) }
 
+    val addPhotosLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val phase = activePickPhase
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        PhotoStorageManager.savePickedPhoto(context, uri, phase).getOrNull()
+                    }
+                }
+                if (saved.isNotEmpty()) {
+                    val current = PhotoItemsCodec.decode(draftPhotosJson)
+                    draftPhotosJson = PhotoItemsCodec.encode(current + saved)
+                }
+            }
+        }
+    }
+
+    val replacePhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { newUri ->
+        val targetId = replacingPhotoId
+        replacingPhotoId = null
+        if (newUri != null && targetId != null) {
+            scope.launch {
+                val current = PhotoItemsCodec.decode(draftPhotosJson)
+                val target = current.find { it.id == targetId } ?: return@launch
+                val replacement = withContext(Dispatchers.IO) {
+                    PhotoStorageManager.savePickedPhoto(context, newUri, target.phase, target.caption).getOrNull()
+                }
+                if (replacement != null) {
+                    draftPhotosJson = PhotoItemsCodec.encode(
+                        current.map { if (it.id == targetId) replacement else it }
+                    )
+                    if (previewPhotoId == targetId) {
+                        previewPhotoId = replacement.id
+                    }
+                    withContext(Dispatchers.IO) {
+                        PhotoStorageManager.deletePhotoFile(target.filePath)
+                    }
+                }
+            }
+        }
+    }
+
+    val cleanupAndDismiss: () -> Unit = {
+        val toClean = PhotoItemsCodec.decode(draftPhotosJson)
+        if (toClean.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) {
+                toClean.forEach { PhotoStorageManager.deletePhotoFile(it.filePath) }
+            }
+        }
+        onDismiss()
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = cleanupAndDismiss,
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
         title = {
             Text(if (orderType == OrderType.ESTIMATE) "إنشاء عرض سعر / كشف" else "فتح أمر إصلاح جديد")
@@ -638,6 +730,121 @@ fun CreateRepairOrderDialog(
                     Switch(checked = isUrgent, onCheckedChange = { isUrgent = it })
                 }
 
+                HorizontalDivider()
+
+                // Intake Fuel Level + Photos (Car Body, Odometer, Fuel Gauge)
+                Text("مؤشر الوقود وصور الاستلام:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("فارغ E", "ربع 1/4", "نصف 1/2", "¾", "ممتلئ F").forEach { lvl ->
+                        FilterChip(
+                            selected = fuelLevelLabel == lvl,
+                            onClick = { fuelLevelLabel = if (fuelLevelLabel == lvl) "" else lvl },
+                            label = { Text(lvl, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            activePickPhase = PhotoPhase.BEFORE
+                            addPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("create_pick_body_photos")
+                    ) {
+                        Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp), tint = RacingOrange)
+                        Spacer(Modifier.width(4.dp))
+                        Text("صور السيارة", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            activePickPhase = PhotoPhase.ODOMETER
+                            addPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("create_pick_odometer_photo")
+                    ) {
+                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusBlue)
+                        Spacer(Modifier.width(4.dp))
+                        Text("صورة العداد", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            activePickPhase = PhotoPhase.FUEL_GAUGE
+                            addPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("create_pick_fuel_photo")
+                    ) {
+                        Icon(Icons.Rounded.LocalGasStation, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusEmerald)
+                        Spacer(Modifier.width(4.dp))
+                        Text("مؤشر الوقود", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                if (draftPhotos.isNotEmpty()) {
+                    Text(
+                        "اضغط على أي صورة للاستعراض أو التغيير إذا لم تكن واضحة (${draftPhotos.size}):",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(draftPhotos, key = { it.id }) { photo ->
+                            Box(
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { previewPhotoId = photo.id }
+                            ) {
+                                AsyncImage(
+                                    model = File(photo.filePath),
+                                    contentDescription = photo.phase.arabicLabel,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.68f),
+                                    shape = RoundedCornerShape(5.dp),
+                                    modifier = Modifier.align(Alignment.BottomStart).padding(3.dp)
+                                ) {
+                                    Text(
+                                        text = photo.phase.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        val updated = draftPhotos.filterNot { it.id == photo.id }
+                                        draftPhotosJson = PhotoItemsCodec.encode(updated)
+                                        scope.launch(Dispatchers.IO) {
+                                            PhotoStorageManager.deletePhotoFile(photo.filePath)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(22.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "حذف", tint = Color.White, modifier = Modifier.size(13.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (validationError != null) {
                     Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -651,6 +858,7 @@ fun CreateRepairOrderDialog(
                         return@Button
                     }
                     val km = mileageText.toIntOrNull() ?: 0
+                    val intakeFuelNote = if (fuelLevelLabel.isNotBlank()) "مستوى الوقود عند الاستلام: $fuelLevelLabel" else ""
                     onSave(
                         RepairOrderEntity(
                             orderCode = "",
@@ -667,6 +875,8 @@ fun CreateRepairOrderDialog(
                             stage = if (orderType == OrderType.ESTIMATE) RepairStage.DIAGNOSIS else RepairStage.INTAKE,
                             priority = if (isUrgent) RepairPriority.URGENT else RepairPriority.NORMAL,
                             issueSummary = issueSummary.trim(),
+                            mechanicNotes = intakeFuelNote,
+                            photosJson = draftPhotosJson,
                             laborCost = laborCost.toDoubleOrNull() ?: 0.0
                         )
                     )
@@ -676,8 +886,61 @@ fun CreateRepairOrderDialog(
                 Text(if (orderType == OrderType.ESTIMATE) "حفظ عرض السعر" else "إنشاء أمر الإصلاح")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+        dismissButton = { TextButton(onClick = cleanupAndDismiss) { Text("إلغاء") } }
     )
+
+    previewPhoto?.let { photo ->
+        Dialog(onDismissRequest = { previewPhotoId = null }) {
+            Surface(shape = MaterialTheme.shapes.large, color = Color(0xFF0F172A), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(photo.phase.arabicLabel, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                        IconButton(onClick = { previewPhotoId = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = Color.White)
+                        }
+                    }
+                    AsyncImage(
+                        model = File(photo.filePath),
+                        contentDescription = photo.phase.arabicLabel,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().height(340.dp)
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                replacingPhotoId = photo.id
+                                replacePhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("تغيير الصورة")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val updated = draftPhotos.filterNot { it.id == photo.id }
+                                draftPhotosJson = PhotoItemsCodec.encode(updated)
+                                previewPhotoId = null
+                                scope.launch(Dispatchers.IO) {
+                                    PhotoStorageManager.deletePhotoFile(photo.filePath)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("حذف", color = Color(0xFFF87171))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 internal fun formatTimerDuration(millis: Long): String {

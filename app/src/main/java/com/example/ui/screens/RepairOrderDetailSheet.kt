@@ -37,8 +37,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
@@ -89,6 +91,7 @@ import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
 import com.example.data.local.TaskItemsCodec
+import com.example.model.DefaultDviChecklist
 import com.example.model.DistanceUnit
 import com.example.model.DviCheckItem
 import com.example.model.InvoiceCalculator
@@ -132,6 +135,7 @@ fun RepairOrderDetailSheet(
     onApplyServicePackage: (ServicePackageEntity) -> Unit,
     onRemoveTask: (String) -> Unit,
     onAttachPhotos: (List<android.net.Uri>, PhotoPhase) -> Unit,
+    onReplacePhoto: (photoId: String, android.net.Uri) -> Unit,
     onRemovePhoto: (String) -> Unit,
     onSaveDviAndDamage: (List<DviCheckItem>, List<VehicleDamageMarker>) -> Unit,
     onGenerateDviPdf: () -> Unit,
@@ -153,14 +157,20 @@ fun RepairOrderDetailSheet(
 ) {
     val tasks = remember(order.partsJson) { TaskItemsCodec.decode(order.partsJson) }
     val photos = remember(order.photosJson) { PhotoItemsCodec.decode(order.photosJson) }
-    val dviItems = remember(order.dviJson) { DviItemsCodec.decode(order.dviJson) }
-    val damageMarkers = remember(order.damageMarkersJson) { DamageMarkersCodec.decode(order.damageMarkersJson) }
+    val savedDviBase = remember(order.dviJson) {
+        val decoded = DviItemsCodec.decode(order.dviJson)
+        if (decoded.isNotEmpty()) decoded else DefaultDviChecklist.standardPoints()
+    }
+    val savedDamageMarkers = remember(order.damageMarkersJson) { DamageMarkersCodec.decode(order.damageMarkersJson) }
 
     var sheetTab by rememberSaveable(order.id) { mutableStateOf(0) } // 0 = Work & Invoice, 1 = DVI & Body
+    var draftDviList by remember(order.id, order.dviJson) { mutableStateOf(savedDviBase) }
+    var draftDamageMarkers by remember(order.id, order.damageMarkersJson) { mutableStateOf(savedDamageMarkers) }
     var newTaskTitle by rememberSaveable(order.id) { mutableStateOf("") }
     var newTaskCost by rememberSaveable(order.id) { mutableStateOf("") }
     var selectedPhotoPhase by rememberSaveable(order.id) { mutableStateOf(PhotoPhase.BEFORE) }
     var previewPhotoId by rememberSaveable(order.id) { mutableStateOf<String?>(null) }
+    var replacingPhotoId by rememberSaveable(order.id) { mutableStateOf<String?>(null) }
     var showInventoryPicker by rememberSaveable(order.id) { mutableStateOf(false) }
 
     var mechanicNotes by rememberSaveable(order.id) { mutableStateOf(order.mechanicNotes) }
@@ -197,7 +207,8 @@ fun RepairOrderDetailSheet(
     val taxVal = taxText.toDoubleOrNull() ?: order.taxRatePercent
     val paidVal = paidText.toDoubleOrNull() ?: 0.0
 
-    val hasUnsavedChanges = mechanicNotes != order.mechanicNotes ||
+    val hasUnsavedDviChanges = draftDviList != savedDviBase || draftDamageMarkers != savedDamageMarkers
+    val hasUnsavedBillingChanges = mechanicNotes != order.mechanicNotes ||
         kotlin.math.abs(laborVal - order.laborCost) > 0.01 ||
         kotlin.math.abs(discountVal - order.discountAmount) > 0.01 ||
         kotlin.math.abs(taxVal - order.taxRatePercent) > 0.01 ||
@@ -207,6 +218,7 @@ fun RepairOrderDetailSheet(
         (nextServiceText.toIntOrNull() ?: 0) != order.nextServiceKm ||
         (warrantyText.toIntOrNull() ?: order.warrantyDays) != order.warrantyDays ||
         newTaskTitle.isNotBlank()
+    val hasUnsavedChanges = hasUnsavedBillingChanges || hasUnsavedDviChanges
 
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -239,6 +251,17 @@ fun RepairOrderDetailSheet(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onAttachPhotos(uris, selectedPhotoPhase)
+        }
+    }
+
+    val replacePhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { newUri ->
+        val targetId = replacingPhotoId
+        replacingPhotoId = null
+        if (newUri != null && targetId != null) {
+            onReplacePhoto(targetId, newUri)
+            previewPhotoId = null
         }
     }
 
@@ -309,15 +332,17 @@ fun RepairOrderDetailSheet(
                 FilterChip(
                     selected = sheetTab == 1,
                     onClick = { sheetTab = 1 },
-                    label = { Text("فحص DVI وهيكل السيارة (${damageMarkers.size})") },
+                    label = { Text("فحص DVI وهيكل السيارة (${draftDamageMarkers.size})") },
                     modifier = Modifier.weight(1f)
                 )
             }
 
             if (sheetTab == 1) {
                 DviAndBodyDiagramPanel(
-                    initialDvi = dviItems,
-                    initialMarkers = damageMarkers,
+                    dviList = draftDviList,
+                    markers = draftDamageMarkers,
+                    onDviChange = { draftDviList = it },
+                    onMarkersChange = { draftDamageMarkers = it },
                     onSaveDviAndDamage = onSaveDviAndDamage,
                     onExportDviPdf = onGenerateDviPdf
                 )
@@ -406,21 +431,20 @@ fun RepairOrderDetailSheet(
 
                 HorizontalDivider()
 
-                // Inspection Photos
+                // Inspection Photos (Body, Odometer, Fuel Gauge, After)
+                Text("صور الاستلام والفحص والعداد والوقود (${photos.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("صور الفحص (${photos.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PhotoPhase.entries.forEach { phase ->
-                            FilterChip(
-                                selected = selectedPhotoPhase == phase,
-                                onClick = { selectedPhotoPhase = phase },
-                                label = { Text(phase.arabicLabel, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
+                    PhotoPhase.entries.forEach { phase ->
+                        FilterChip(
+                            selected = selectedPhotoPhase == phase,
+                            onClick = { selectedPhotoPhase = phase },
+                            label = { Text(phase.shortLabel, style = MaterialTheme.typography.labelSmall) }
+                        )
                     }
                 }
 
@@ -436,6 +460,11 @@ fun RepairOrderDetailSheet(
                 }
 
                 if (photos.isNotEmpty()) {
+                    Text(
+                        "اضغط على أي صورة للاستعراض أو التغيير إذا لم تكن جيدة:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         items(photos, key = { it.id }) { photo ->
                             Box(
@@ -456,7 +485,7 @@ fun RepairOrderDetailSheet(
                                     modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
                                 ) {
                                     Text(
-                                        text = photo.phase.arabicLabel,
+                                        text = photo.phase.shortLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -830,19 +859,47 @@ fun RepairOrderDetailSheet(
 
     previewPhoto?.let { photo ->
         Dialog(onDismissRequest = { previewPhotoId = null }) {
-            Surface(shape = MaterialTheme.shapes.large, color = Color.Black, modifier = Modifier.fillMaxWidth()) {
-                Box(modifier = Modifier.padding(8.dp)) {
+            Surface(shape = MaterialTheme.shapes.large, color = Color(0xFF0F172A), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(photo.phase.arabicLabel, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                        IconButton(onClick = { previewPhotoId = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = Color.White)
+                        }
+                    }
                     AsyncImage(
                         model = File(photo.filePath),
                         contentDescription = photo.phase.arabicLabel,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().height(420.dp)
+                        modifier = Modifier.fillMaxWidth().height(380.dp)
                     )
-                    IconButton(
-                        onClick = { previewPhotoId = null },
-                        modifier = Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close), tint = Color.White)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                replacingPhotoId = photo.id
+                                replacePhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("تغيير الصورة")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onRemovePhoto(photo.id)
+                                previewPhotoId = null
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("حذف", color = Color(0xFFF87171))
+                        }
                     }
                 }
             }
@@ -870,7 +927,7 @@ fun RepairOrderDetailSheet(
             onDismissRequest = { showUnsavedChangesDialog = false },
             properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
             title = { Text("تعديلات غير محفوظة") },
-            text = { Text("لديك بيانات لم تُحفظ بعد في ${order.orderCode}. هل تريد حفظها قبل الإغلاق؟") },
+            text = { Text("لديك بيانات أو فحص لم يُحفظ بعد في ${order.orderCode}. هل تريد الحفظ قبل الإغلاق؟") },
             confirmButton = {
                 Button(onClick = {
                     if (newTaskTitle.isNotBlank()) {
@@ -878,17 +935,22 @@ fun RepairOrderDetailSheet(
                         newTaskTitle = ""
                         newTaskCost = ""
                     }
-                    onSaveBillingAndDetails(
-                        mechanicNotes,
-                        laborVal,
-                        discountVal,
-                        taxVal,
-                        paidVal,
-                        vinText,
-                        mileageText.toIntOrNull() ?: 0,
-                        nextServiceText.toIntOrNull() ?: 0,
-                        warrantyText.toIntOrNull() ?: 30
-                    )
+                    if (hasUnsavedDviChanges) {
+                        onSaveDviAndDamage(draftDviList, draftDamageMarkers)
+                    }
+                    if (hasUnsavedBillingChanges) {
+                        onSaveBillingAndDetails(
+                            mechanicNotes,
+                            laborVal,
+                            discountVal,
+                            taxVal,
+                            paidVal,
+                            vinText,
+                            mileageText.toIntOrNull() ?: 0,
+                            nextServiceText.toIntOrNull() ?: 0,
+                            warrantyText.toIntOrNull() ?: 30
+                        )
+                    }
                     showUnsavedChangesDialog = false
                     onDismiss()
                 }) { Text("حفظ وإغلاق") }

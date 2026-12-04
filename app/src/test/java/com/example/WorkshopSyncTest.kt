@@ -213,12 +213,16 @@ class WorkshopSyncTest {
         assertNull(RepairStage.DELIVERED.nextStage())
 
         val photos = listOf(
-            InspectionPhotoItem("p1", "/tmp/a.jpg", PhotoPhase.BEFORE, "خدش أمامي", 1234L)
+            InspectionPhotoItem("p1", "/tmp/a.jpg", PhotoPhase.BEFORE, "خدش أمامي", 1234L),
+            InspectionPhotoItem("p2", "/tmp/odo.jpg", PhotoPhase.ODOMETER, "صورة العداد", 1235L),
+            InspectionPhotoItem("p3", "/tmp/fuel.jpg", PhotoPhase.FUEL_GAUGE, "مؤشر الوقود", 1236L)
         )
         val encoded = PhotoItemsCodec.encode(photos)
         val decoded = PhotoItemsCodec.decode(encoded)
-        assertEquals(1, decoded.size)
+        assertEquals(3, decoded.size)
         assertEquals(PhotoPhase.BEFORE, decoded[0].phase)
+        assertEquals(PhotoPhase.ODOMETER, decoded[1].phase)
+        assertEquals(PhotoPhase.FUEL_GAUGE, decoded[2].phase)
     }
 
     @Test

@@ -14,6 +14,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
@@ -154,7 +155,6 @@ object InvoicePdfGenerator {
                 val logoTop = 21f
                 drawCircularLogo(canvas, rawLogoBitmap, logoLeft, logoTop, logoSize)
                 textRightEdge = logoLeft - 14f
-                rawLogoBitmap.recycle()
             }
 
             canvas.drawText(rtl(workshopName), textRightEdge, 44f, headerTitlePaint)
@@ -257,37 +257,73 @@ object InvoicePdfGenerator {
             canvas.drawText(rtl("المبلغ ($currency)"), leftEdge + 10f, y + 16f, valueLeftPaint)
             y += 26f
 
+            var currentPage = page
+            var activeCanvas = canvas
+            var pageNumber = 1
+
+            fun openNextPage(): Float {
+                document.finishPage(currentPage)
+                pageNumber++
+                val nextInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+                currentPage = document.startPage(nextInfo)
+                activeCanvas = currentPage.canvas
+                rawLogoBitmap?.let { logo ->
+                    createSubtleWatermarkBitmap(logo, targetSize = 280)?.let { wm ->
+                        activeCanvas.drawBitmap(wm, (PAGE_WIDTH - wm.width) / 2f, (PAGE_HEIGHT - wm.height) / 2f + 25f, null)
+                        wm.recycle()
+                    }
+                }
+                activeCanvas.drawText(
+                    rtl("$workshopName • ${order.orderCode} (صفحة $pageNumber)"),
+                    rightEdge,
+                    36f,
+                    boldRightPaint
+                )
+                activeCanvas.drawLine(leftEdge, 44f, rightEdge, 44f, linePaint)
+                return 64f
+            }
+
             if (tasks.isEmpty()) {
-                canvas.drawText(rtl("• لا توجد قطع غيار مضافة"), rightEdge - 10f, y + 15f, bodyRightPaint)
+                activeCanvas.drawText(rtl("• لا توجد قطع غيار مضافة"), rightEdge - 10f, y + 15f, bodyRightPaint)
                 y += 22f
             } else {
-                tasks.take(12).forEachIndexed { index, item ->
-                    if (y < PAGE_HEIGHT - 235f) {
-                        if (index % 2 == 1) {
-                            canvas.drawRect(leftEdge, y, rightEdge, y + 20f, altRowPaint)
-                        }
-                        val statusTag = if (item.isDone) "✓" else "•"
-                        canvas.drawText(
-                            rtl("$statusTag ${item.title}"),
-                            rightEdge - 10f,
-                            y + 14f,
-                            bodyRightPaint
-                        )
-                        canvas.drawText(
-                            ArabicFormatters.formatCurrency(item.cost, currency),
-                            leftEdge + 10f,
-                            y + 14f,
-                            valueLeftPaint
-                        )
-                        y += 20f
+                tasks.forEachIndexed { index, item ->
+                    if (shouldStartContinuationPage(y, reserveSummaryBox = false)) {
+                        y = openNextPage()
+                        activeCanvas.drawRoundRect(leftEdge, y, rightEdge, y + 24f, 6f, 6f, tableHeaderPaint)
+                        activeCanvas.drawText(rtl("البند / قطعة الغيار (تابع)"), rightEdge - 10f, y + 16f, boldRightPaint)
+                        activeCanvas.drawText(rtl("المبلغ ($currency)"), leftEdge + 10f, y + 16f, valueLeftPaint)
+                        y += 26f
                     }
+                    if (index % 2 == 1) {
+                        activeCanvas.drawRect(leftEdge, y, rightEdge, y + 20f, altRowPaint)
+                    }
+                    val lineTotal = computeTaskRowTotal(item)
+                    val titleEllipsized = TextUtils.ellipsize(
+                        rtl(formatTaskRowTitle(item)),
+                        bodyRightPaint,
+                        fullWidth - 135f,
+                        TextUtils.TruncateAt.END
+                    ).toString()
+                    activeCanvas.drawText(titleEllipsized, rightEdge - 10f, y + 14f, bodyRightPaint)
+                    activeCanvas.drawText(
+                        ArabicFormatters.formatCurrency(lineTotal, currency),
+                        leftEdge + 10f,
+                        y + 14f,
+                        valueLeftPaint
+                    )
+                    y += 20f
                 }
             }
 
+            if (shouldStartContinuationPage(y, reserveSummaryBox = true)) {
+                y = openNextPage()
+            }
+
             // Labor row
-            canvas.drawRect(leftEdge, y, rightEdge, y + 22f, altRowPaint)
-            canvas.drawText(rtl("• أجور اليد والمصنعية"), rightEdge - 10f, y + 15f, boldRightPaint)
-            canvas.drawText(
+            activeCanvas.drawRect(leftEdge, y, rightEdge, y + 22f, altRowPaint)
+            activeCanvas.drawText(rtl("• أجور اليد والمصنعية"), rightEdge - 10f, y + 15f, boldRightPaint)
+            activeCanvas.drawText(
                 ArabicFormatters.formatCurrency(totals.laborCost, currency),
                 leftEdge + 10f,
                 y + 15f,
@@ -298,13 +334,13 @@ object InvoicePdfGenerator {
             // 6. Totals Summary Box (Right labels, Left totals)
             val boxTop = y
             val boxHeight = 148f
-            canvas.drawRoundRect(leftEdge, boxTop, rightEdge, boxTop + boxHeight, 10f, 10f, cardBgPaint)
+            activeCanvas.drawRoundRect(leftEdge, boxTop, rightEdge, boxTop + boxHeight, 10f, 10f, cardBgPaint)
             val boxRight = rightEdge - 14f
             val boxLeft = leftEdge + 14f
             var sumY = boxTop + 22f
 
-            canvas.drawText(rtl("المجموع قبل الخصم"), boxRight, sumY, bodyRightPaint)
-            canvas.drawText(
+            activeCanvas.drawText(rtl("المجموع قبل الخصم"), boxRight, sumY, bodyRightPaint)
+            activeCanvas.drawText(
                 ArabicFormatters.formatCurrency(totals.subtotalBeforeDiscount, currency),
                 boxLeft,
                 sumY,
@@ -312,8 +348,8 @@ object InvoicePdfGenerator {
             )
             sumY += 20f
 
-            canvas.drawText(rtl("الخصم"), boxRight, sumY, bodyRightPaint)
-            canvas.drawText(
+            activeCanvas.drawText(rtl("الخصم"), boxRight, sumY, bodyRightPaint)
+            activeCanvas.drawText(
                 "- ${ArabicFormatters.formatCurrency(totals.discountAmount, currency)}",
                 boxLeft,
                 sumY,
@@ -321,19 +357,19 @@ object InvoicePdfGenerator {
             )
             sumY += 20f
 
-            canvas.drawText(rtl("الضريبة (${totals.taxRatePercent.toInt()}%)"), boxRight, sumY, bodyRightPaint)
-            canvas.drawText(
+            activeCanvas.drawText(rtl("الضريبة (${totals.taxRatePercent.toInt()}%)"), boxRight, sumY, bodyRightPaint)
+            activeCanvas.drawText(
                 ArabicFormatters.formatCurrency(totals.taxAmount, currency),
                 boxLeft,
                 sumY,
                 valueLeftPaint
             )
             sumY += 10f
-            canvas.drawLine(boxLeft, sumY, boxRight, sumY, linePaint)
+            activeCanvas.drawLine(boxLeft, sumY, boxRight, sumY, linePaint)
             sumY += 20f
 
-            canvas.drawText(rtl("الإجمالي النهائي"), boxRight, sumY, totalLabelPaint)
-            canvas.drawText(
+            activeCanvas.drawText(rtl("الإجمالي النهائي"), boxRight, sumY, totalLabelPaint)
+            activeCanvas.drawText(
                 ArabicFormatters.formatCurrency(totals.grandTotal, currency),
                 boxLeft,
                 sumY,
@@ -341,13 +377,13 @@ object InvoicePdfGenerator {
             )
             sumY += 24f
 
-            canvas.drawText(
+            activeCanvas.drawText(
                 rtl("المدفوع  (${totals.computedPaymentStatus.arabicLabel})"),
                 boxRight,
                 sumY,
                 boldRightPaint
             )
-            canvas.drawText(
+            activeCanvas.drawText(
                 ArabicFormatters.formatCurrency(totals.paidAmount, currency),
                 boxLeft,
                 sumY,
@@ -355,8 +391,8 @@ object InvoicePdfGenerator {
             )
             sumY += 20f
 
-            canvas.drawText(rtl("المبلغ المتبقي"), boxRight, sumY, boldRightPaint)
-            canvas.drawText(
+            activeCanvas.drawText(rtl("المبلغ المتبقي"), boxRight, sumY, boldRightPaint)
+            activeCanvas.drawText(
                 ArabicFormatters.formatCurrency(totals.remainingAmount, currency),
                 boxLeft,
                 sumY,
@@ -364,14 +400,14 @@ object InvoicePdfGenerator {
             )
 
             // 7. Right-aligned footer
-            canvas.drawText(
+            activeCanvas.drawText(
                 rtl("شكراً لتعاملكم مع $workshopName — يرجى الاحتفاظ بهذه الفاتورة للمتابعة والضمان."),
                 rightEdge,
                 PAGE_HEIGHT - 26f,
                 footerPaint
             )
 
-            document.finishPage(page)
+            document.finishPage(currentPage)
 
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeCode = order.orderCode.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -386,6 +422,7 @@ object InvoicePdfGenerator {
                 outFile
             )
         } finally {
+            runCatching { rawLogoBitmap?.recycle() }
             runCatching { document.close() }
         }
     }
@@ -573,6 +610,20 @@ object InvoicePdfGenerator {
     }
 
     private fun rtl(text: String): String = "\u200F$text"
+
+    internal fun computeTaskRowTotal(item: com.example.model.RepairTaskItem): Double =
+        item.cost.coerceAtLeast(0.0) * item.quantity.coerceAtLeast(1)
+
+    internal fun formatTaskRowTitle(item: com.example.model.RepairTaskItem): String {
+        val statusTag = if (item.isDone) "✓" else "•"
+        val qtySuffix = if (item.quantity > 1) " (×${item.quantity})" else ""
+        return "$statusTag ${item.title}$qtySuffix"
+    }
+
+    internal fun shouldStartContinuationPage(currentY: Float, reserveSummaryBox: Boolean): Boolean {
+        val threshold = if (reserveSummaryBox) PAGE_HEIGHT - 220f else PAGE_HEIGHT - 80f
+        return currentY > threshold
+    }
 
     private fun drawWrappedRightText(
         canvas: Canvas,

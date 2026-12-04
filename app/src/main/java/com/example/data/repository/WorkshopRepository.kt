@@ -124,6 +124,14 @@ class WorkshopRepository(private val database: AppDatabase) {
         } else {
             generateOrderCode(now, "WO")
         }
+        if (order.orderType == OrderType.ESTIMATE) {
+            TaskItemsCodec.decode(order.partsJson).forEach { task ->
+                val partUuid = task.inventoryPartUuid
+                if (!partUuid.isNullOrBlank()) {
+                    inventoryPartDao.adjustStock(partUuid, -task.quantity.coerceAtLeast(1), now)
+                }
+            }
+        }
         repairOrderDao.update(
             order.copy(
                 orderType = OrderType.REPAIR_ORDER,
@@ -308,7 +316,17 @@ class WorkshopRepository(private val database: AppDatabase) {
     }
 
     suspend fun deleteRepairOrder(id: Long) {
-        repairOrderDao.softDeleteById(id)
+        val existing = repairOrderDao.getById(id)
+        val now = System.currentTimeMillis()
+        if (existing != null && existing.orderType == OrderType.REPAIR_ORDER && !existing.isDeleted) {
+            TaskItemsCodec.decode(existing.partsJson).forEach { task ->
+                val partUuid = task.inventoryPartUuid
+                if (!partUuid.isNullOrBlank()) {
+                    inventoryPartDao.adjustStock(partUuid, task.quantity.coerceAtLeast(1), now)
+                }
+            }
+        }
+        repairOrderDao.softDeleteById(id, now)
     }
 
     suspend fun convertAppointmentToRepairOrder(
@@ -734,9 +752,18 @@ class WorkshopRepository(private val database: AppDatabase) {
             TechnicianEntity(name = "م. سعيد الغامدي", specialty = "ميكانيكا وكهرباء هونداي", phone = "0552223344", hourlyCost = 40.0, updatedAt = now),
             TechnicianEntity(name = "م. فيصل الحربي", specialty = "تكييف وفحص كمبيوتر", phone = "0543334455", hourlyCost = 38.0, updatedAt = now)
         )
-        inventoryPartDao.insertAll(defaultParts)
-        servicePackageDao.insertAll(defaultPackages)
-        technicianDao.insertAll(defaultTechs)
+        val missingParts = defaultParts.filter { part ->
+            part.partNumber.isBlank() || inventoryPartDao.findByPartNumber(part.partNumber) == null
+        }
+        val missingPackages = defaultPackages.filter { pkg ->
+            servicePackageDao.findByTitle(pkg.title) == null
+        }
+        val missingTechs = defaultTechs.filter { tech ->
+            technicianDao.findByName(tech.name) == null
+        }
+        if (missingParts.isNotEmpty()) inventoryPartDao.insertAll(missingParts)
+        if (missingPackages.isNotEmpty()) servicePackageDao.insertAll(missingPackages)
+        if (missingTechs.isNotEmpty()) technicianDao.insertAll(missingTechs)
     }
 
     suspend fun insertDemoWorkshopData() {

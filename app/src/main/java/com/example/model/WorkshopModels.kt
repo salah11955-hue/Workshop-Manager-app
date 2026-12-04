@@ -44,9 +44,11 @@ enum class PaymentStatus(val arabicLabel: String) {
     PAID("مدفوع بالكامل")
 }
 
-enum class PhotoPhase(val arabicLabel: String) {
-    BEFORE("قبل الإصلاح"),
-    AFTER("بعد الإصلاح")
+enum class PhotoPhase(val arabicLabel: String, val shortLabel: String) {
+    BEFORE("قبل الإصلاح / الهيكل", "هيكل / استلام"),
+    ODOMETER("صورة العداد", "العداد"),
+    FUEL_GAUGE("مؤشر الوقود", "الوقود"),
+    AFTER("بعد الإصلاح", "بعد الإصلاح")
 }
 
 enum class DviCondition(val arabicLabel: String, val shortLabel: String) {
