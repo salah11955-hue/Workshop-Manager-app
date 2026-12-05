@@ -29,8 +29,11 @@ import com.example.model.RepairTaskItem
 import com.example.model.ServicePackageItemDto
 import com.example.model.SyncDirection
 import com.example.model.VehicleDamageMarker
+import com.example.model.WorkshopOrderCodeGenerator
 import com.example.util.VinDecoder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 import java.util.UUID
 
@@ -45,6 +48,7 @@ class WorkshopRepository(private val database: AppDatabase) {
     private val expenseDao = database.expenseDao()
     private val staffMemberDao = database.staffMemberDao()
     private val syncLogDao = database.syncLogDao()
+    private val orderCodeMutex = Mutex()
 
     val activeAppointments: Flow<List<AppointmentEntity>> = appointmentDao.observeActiveAppointments()
     val activeRepairOrders: Flow<List<RepairOrderEntity>> = repairOrderDao.observeActiveRepairOrders()
@@ -91,7 +95,6 @@ class WorkshopRepository(private val database: AppDatabase) {
     suspend fun saveRepairOrder(order: RepairOrderEntity): Long {
         val now = System.currentTimeMillis()
         val prefix = if (order.orderType == OrderType.ESTIMATE) "EST" else "WO"
-        val code = order.orderCode.ifBlank { generateOrderCode(now, prefix) }
         val tasks = TaskItemsCodec.decode(order.partsJson)
         val totals = InvoiceCalculator.calculate(
             tasks = tasks,
@@ -100,22 +103,27 @@ class WorkshopRepository(private val database: AppDatabase) {
             taxRatePercent = order.taxRatePercent,
             paidAmount = order.paidAmount
         )
-        val toSave = order.copy(
-            orderCode = code,
-            paymentStatus = totals.computedPaymentStatus,
-            partsCostTotal = totals.partsCostBasis,
-            updatedAt = now,
-            startedAt = if (order.id == 0L) now else order.startedAt,
-            stageUpdatedAt = if (order.id == 0L) now else order.stageUpdatedAt
-        )
-        val id = repairOrderDao.insertOrReplace(toSave)
+        val id = orderCodeMutex.withLock {
+            val code = order.orderCode.ifBlank {
+                WorkshopOrderCodeGenerator.nextCode(repairOrderDao.getAllOrderCodes(), prefix)
+            }
+            val toSave = order.copy(
+                orderCode = code,
+                paymentStatus = totals.computedPaymentStatus,
+                partsCostTotal = totals.partsCostBasis,
+                updatedAt = now,
+                startedAt = if (order.id == 0L) now else order.startedAt,
+                stageUpdatedAt = if (order.id == 0L) now else order.stageUpdatedAt
+            )
+            repairOrderDao.insertOrReplace(toSave)
+        }
         ensureCustomerAndVehicleRecords(
-            customerName = toSave.customerName,
-            customerPhone = toSave.customerPhone,
-            vehicleMakeModel = toSave.vehicleMakeModel,
-            plateNumber = toSave.plateNumber,
-            vinNumber = toSave.vinNumber,
-            mileageKm = toSave.mileageKm
+            customerName = order.customerName,
+            customerPhone = order.customerPhone,
+            vehicleMakeModel = order.vehicleMakeModel,
+            plateNumber = order.plateNumber,
+            vinNumber = order.vinNumber,
+            mileageKm = order.mileageKm
         )
         return id
     }
@@ -193,11 +201,6 @@ class WorkshopRepository(private val database: AppDatabase) {
 
     suspend fun convertEstimateToRepairOrder(order: RepairOrderEntity) {
         val now = System.currentTimeMillis()
-        val newCode = if (order.orderCode.startsWith("EST-")) {
-            order.orderCode.replaceFirst("EST-", "WO-")
-        } else {
-            generateOrderCode(now, "WO")
-        }
         if (order.orderType == OrderType.ESTIMATE) {
             TaskItemsCodec.decode(order.partsJson).forEach { task ->
                 val partUuid = task.inventoryPartUuid
@@ -206,14 +209,21 @@ class WorkshopRepository(private val database: AppDatabase) {
                 }
             }
         }
-        repairOrderDao.update(
-            order.copy(
-                orderType = OrderType.REPAIR_ORDER,
-                orderCode = newCode,
-                stageUpdatedAt = now,
-                updatedAt = now
+        orderCodeMutex.withLock {
+            val newCode = if (order.orderCode.startsWith("WO-")) {
+                order.orderCode
+            } else {
+                WorkshopOrderCodeGenerator.nextCode(repairOrderDao.getAllOrderCodes(), "WO")
+            }
+            repairOrderDao.update(
+                order.copy(
+                    orderType = OrderType.REPAIR_ORDER,
+                    orderCode = newCode,
+                    stageUpdatedAt = now,
+                    updatedAt = now
+                )
             )
-        )
+        }
     }
 
     suspend fun updateRepairStage(order: RepairOrderEntity, newStage: RepairStage) {
@@ -425,28 +435,30 @@ class WorkshopRepository(private val database: AppDatabase) {
             taxRatePercent = defaultTaxPercent,
             paidAmount = 0.0
         )
-        val order = RepairOrderEntity(
-            orderCode = generateOrderCode(now, "WO"),
-            appointmentUuid = appointment.syncUuid,
-            customerName = appointment.customerName,
-            customerPhone = appointment.customerPhone,
-            vehicleMakeModel = appointment.vehicleMakeModel,
-            plateNumber = appointment.plateNumber,
-            bayNumber = bayNumber,
-            technicianName = technicianName,
-            stage = RepairStage.INTAKE,
-            priority = RepairPriority.NORMAL,
-            issueSummary = appointment.serviceType + if (appointment.notes.isNotBlank()) " — ${appointment.notes}" else "",
-            mechanicNotes = appointment.notes,
-            partsJson = TaskItemsCodec.encode(initialTasks),
-            laborCost = 0.0,
-            taxRatePercent = defaultTaxPercent,
-            paymentStatus = totals.computedPaymentStatus,
-            startedAt = now,
-            stageUpdatedAt = now,
-            updatedAt = now
-        )
-        val orderId = repairOrderDao.insertOrReplace(order)
+        val orderId = orderCodeMutex.withLock {
+            val order = RepairOrderEntity(
+                orderCode = WorkshopOrderCodeGenerator.nextCode(repairOrderDao.getAllOrderCodes(), "WO"),
+                appointmentUuid = appointment.syncUuid,
+                customerName = appointment.customerName,
+                customerPhone = appointment.customerPhone,
+                vehicleMakeModel = appointment.vehicleMakeModel,
+                plateNumber = appointment.plateNumber,
+                bayNumber = bayNumber,
+                technicianName = technicianName,
+                stage = RepairStage.INTAKE,
+                priority = RepairPriority.NORMAL,
+                issueSummary = appointment.serviceType + if (appointment.notes.isNotBlank()) " — ${appointment.notes}" else "",
+                mechanicNotes = appointment.notes,
+                partsJson = TaskItemsCodec.encode(initialTasks),
+                laborCost = 0.0,
+                taxRatePercent = defaultTaxPercent,
+                paymentStatus = totals.computedPaymentStatus,
+                startedAt = now,
+                stageUpdatedAt = now,
+                updatedAt = now
+            )
+            repairOrderDao.insertOrReplace(order)
+        }
         appointmentDao.update(
             appointment.copy(
                 status = AppointmentStatus.IN_SERVICE,
@@ -627,16 +639,26 @@ class WorkshopRepository(private val database: AppDatabase) {
     }
 
     suspend fun upsertRepairOrderBySyncUuid(incoming: RepairOrderEntity) {
-        val existing = repairOrderDao.getBySyncUuid(incoming.syncUuid)
-        val merged = if (existing != null) {
-            incoming.copy(
-                id = existing.id,
-                photosJson = if (incoming.photosJson == "[]") existing.photosJson else incoming.photosJson
-            )
-        } else {
-            incoming.copy(id = 0)
+        orderCodeMutex.withLock {
+            val existing = repairOrderDao.getBySyncUuid(incoming.syncUuid)
+            val resolvedCode = incoming.orderCode.ifBlank {
+                existing?.orderCode?.ifBlank { null }
+                    ?: WorkshopOrderCodeGenerator.nextCode(
+                        repairOrderDao.getAllOrderCodes(),
+                        if (incoming.orderType == OrderType.ESTIMATE) "EST" else "WO"
+                    )
+            }
+            val merged = if (existing != null) {
+                incoming.copy(
+                    id = existing.id,
+                    orderCode = resolvedCode,
+                    photosJson = if (incoming.photosJson == "[]") existing.photosJson else incoming.photosJson
+                )
+            } else {
+                incoming.copy(id = 0, orderCode = resolvedCode)
+            }
+            repairOrderDao.insertOrReplace(merged)
         }
-        repairOrderDao.insertOrReplace(merged)
     }
 
     suspend fun upsertCustomerBySyncUuid(incoming: CustomerEntity) {
@@ -960,7 +982,7 @@ class WorkshopRepository(private val database: AppDatabase) {
 
         val demoOrders = listOf(
             RepairOrderEntity(
-                orderCode = "WO-4081",
+                orderCode = "WO-1000",
                 customerName = "عبدالله الحربي",
                 customerPhone = "0567743312",
                 vehicleMakeModel = "فورد توروس 2022",
@@ -995,7 +1017,7 @@ class WorkshopRepository(private val database: AppDatabase) {
                 updatedAt = now - 28 * 60 * 1000L
             ),
             RepairOrderEntity(
-                orderCode = "EST-2041",
+                orderCode = "EST-1000",
                 orderType = OrderType.ESTIMATE,
                 customerName = "ماجد الشمري",
                 customerPhone = "0539012287",
@@ -1027,7 +1049,7 @@ class WorkshopRepository(private val database: AppDatabase) {
                 updatedAt = now - 75 * 60 * 1000L
             ),
             RepairOrderEntity(
-                orderCode = "WO-4083",
+                orderCode = "WO-1001",
                 customerName = "ياسر الغامدي",
                 customerPhone = "0508823419",
                 vehicleMakeModel = "هيونداي إلنترا 2023",
@@ -1064,10 +1086,5 @@ class WorkshopRepository(private val database: AppDatabase) {
 
         appointmentDao.insertAll(demoAppointments)
         repairOrderDao.insertAll(demoOrders)
-    }
-
-    private fun generateOrderCode(now: Long, prefix: String = "WO"): String {
-        val suffix = ((now / 1000L) % 9000L + 1000L).toInt()
-        return "$prefix-$suffix"
     }
 }

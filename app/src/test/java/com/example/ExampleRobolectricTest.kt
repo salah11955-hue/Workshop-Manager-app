@@ -271,5 +271,75 @@ class ExampleRobolectricTest {
       db.close()
     }
   }
+
+  @Test
+  fun `repository generates sequential order codes starting at 1000 across saves soft deletes and conversions`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+
+      val id1 = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "عميل 1",
+          customerPhone = "0500000001",
+          vehicleMakeModel = "هيونداي سوناتا",
+          plateNumber = "أ ب ج 1000",
+          issueSummary = "صيانة 1"
+        )
+      )
+      val id2 = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "عميل 2",
+          customerPhone = "0500000002",
+          vehicleMakeModel = "فورد توروس",
+          plateNumber = "د هـ و 1001",
+          issueSummary = "صيانة 2"
+        )
+      )
+      val estId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          orderType = OrderType.ESTIMATE,
+          customerName = "عميل 3",
+          customerPhone = "0500000003",
+          vehicleMakeModel = "فورد إكسبلورر",
+          plateNumber = "س ص ع 1002",
+          issueSummary = "كشف مبدئي"
+        )
+      )
+
+      val orders = repo.activeRepairOrders.first()
+      assertEquals("WO-1000", orders.first { it.id == id1 }.orderCode)
+      assertEquals("WO-1001", orders.first { it.id == id2 }.orderCode)
+      val estOrder = orders.first { it.id == estId }
+      assertEquals("EST-1000", estOrder.orderCode)
+
+      // Soft-delete WO-1001; next WO code should still advance to WO-1002 (no reuse)
+      repo.deleteRepairOrder(id2)
+      val id4 = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "عميل 4",
+          customerPhone = "0500000004",
+          vehicleMakeModel = "هيونداي أزيرا",
+          plateNumber = "ط ظ ع 1004",
+          issueSummary = "صيانة 4"
+        )
+      )
+      assertEquals("WO-1002", repo.activeRepairOrders.first().first { it.id == id4 }.orderCode)
+
+      // Converting EST-1000 -> REPAIR_ORDER assigns next sequential WO-1003 without collision
+      repo.convertEstimateToRepairOrder(estOrder)
+      assertEquals("WO-1003", repo.activeRepairOrders.first().first { it.id == estId }.orderCode)
+    } finally {
+      db.close()
+    }
+  }
 }
+
 

@@ -342,6 +342,25 @@ object WorkshopOrderMatcher {
     }
 }
 
+object WorkshopOrderCodeGenerator {
+    const val INITIAL_ORDER_NUMBER = 1000
+
+    fun nextCode(existingCodes: List<String>, prefix: String = "WO"): String {
+        val regex = Regex("^${Regex.escape(prefix)}-(\\d+)$")
+        val maxExisting = existingCodes
+            .mapNotNull { code ->
+                regex.matchEntire(code.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+            .maxOrNull()
+        val nextNumber = if (maxExisting == null || maxExisting < INITIAL_ORDER_NUMBER) {
+            INITIAL_ORDER_NUMBER
+        } else {
+            maxExisting + 1
+        }
+        return "$prefix-$nextNumber"
+    }
+}
+
 object WorkshopBays {
     val standardBays = listOf(
         "رافعة 1",

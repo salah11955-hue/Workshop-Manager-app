@@ -46,6 +46,9 @@ interface RepairOrderDao {
     @Query("SELECT * FROM repair_orders")
     suspend fun getAllIncludingDeleted(): List<RepairOrderEntity>
 
+    @Query("SELECT orderCode FROM repair_orders")
+    suspend fun getAllOrderCodes(): List<String>
+
     @Query("SELECT * FROM repair_orders WHERE syncUuid = :uuid LIMIT 1")
     suspend fun getBySyncUuid(uuid: String): RepairOrderEntity?
 

@@ -17,6 +17,7 @@ import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
 import com.example.model.SyncScope
 import com.example.model.UserRole
+import com.example.model.WorkshopOrderCodeGenerator
 import com.example.model.WorkshopOrderMatcher
 import com.example.model.WorkshopPermission
 import com.example.sync.SyncBundleCodec
@@ -499,6 +500,29 @@ class WorkshopSyncTest {
         val decodedLegacy = SyncBundleCodec.decode(legacyJson).getOrThrow()
         assertTrue(decodedLegacy.staffMembers.isEmpty())
     }
+
+    @Test
+    fun orderCodeGenerator_startsAt1000AndIncrementsSequentiallyPerPrefix() {
+        assertEquals("WO-1000", WorkshopOrderCodeGenerator.nextCode(emptyList(), "WO"))
+        assertEquals("EST-1000", WorkshopOrderCodeGenerator.nextCode(emptyList(), "EST"))
+
+        // Sub-1000 or other-prefix codes do not pull sequence below 1000 or mix prefixes
+        assertEquals(
+            "WO-1000",
+            WorkshopOrderCodeGenerator.nextCode(listOf("WO-999", "EST-1050", "WO-abc"), "WO")
+        )
+
+        // Increments strictly above highest existing matching prefix code
+        assertEquals(
+            "WO-1003",
+            WorkshopOrderCodeGenerator.nextCode(listOf("WO-1000", "WO-1002", "EST-1099"), "WO")
+        )
+        assertEquals(
+            "EST-1100",
+            WorkshopOrderCodeGenerator.nextCode(listOf("WO-1000", "EST-1099"), "EST")
+        )
+    }
 }
+
 
 
