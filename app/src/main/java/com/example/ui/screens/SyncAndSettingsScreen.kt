@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PauseCircleOutline
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,8 +84,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.PermissionsCodec
 import com.example.data.local.StaffMemberEntity
@@ -154,12 +160,16 @@ fun SyncAndSettingsScreen(
         mutableStateOf(uiState.settings.appLockEnabled)
     }
     var adminPasswordInput by rememberSaveable { mutableStateOf("") }
+    var adminPasswordConfirmInput by rememberSaveable { mutableStateOf("") }
+    var showAdminPassword by rememberSaveable { mutableStateOf(false) }
     var passwordLockError by rememberSaveable { mutableStateOf<String?>(null) }
 
     var showPinPromptForAdmin by rememberSaveable { mutableStateOf(false) }
     var unlockAttemptPin by rememberSaveable { mutableStateOf("") }
+    var showPinPromptPassword by rememberSaveable { mutableStateOf(false) }
     var staffToPromptPassword by remember { mutableStateOf<StaffMemberEntity?>(null) }
     var staffPromptPasswordText by remember { mutableStateOf("") }
+    var showStaffPromptPassword by remember { mutableStateOf(false) }
 
     var showStaffEditorDialog by rememberSaveable { mutableStateOf(false) }
     var editingStaffMember by remember { mutableStateOf<StaffMemberEntity?>(null) }
@@ -584,10 +594,9 @@ fun SyncAndSettingsScreen(
                             )
                         }
 
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedTextField(
                                 value = adminPasswordInput,
@@ -597,39 +606,79 @@ fun SyncAndSettingsScreen(
                                 },
                                 label = {
                                     Text(
-                                        if (uiState.settings.effectiveAdminPassword.isBlank()) "تعيين كلمة مرور التطبيق"
+                                        if (uiState.settings.effectiveAdminPassword.isBlank()) "تعيين كلمة مرور التطبيق *"
                                         else "كلمة مرور مفعّلة • أدخل جديدة للتغيير"
                                     )
                                 },
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showAdminPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { showAdminPassword = !showAdminPassword }) {
+                                        Icon(
+                                            imageVector = if (showAdminPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (showAdminPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                        )
+                                    }
+                                },
                                 singleLine = true,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .testTag("admin_password_input")
                             )
+
+                            OutlinedTextField(
+                                value = adminPasswordConfirmInput,
+                                onValueChange = {
+                                    adminPasswordConfirmInput = it
+                                    passwordLockError = null
+                                },
+                                label = { Text("تكرار كلمة المرور للتأكيد") },
+                                visualTransformation = if (showAdminPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { showAdminPassword = !showAdminPassword }) {
+                                        Icon(
+                                            imageVector = if (showAdminPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (showAdminPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                        )
+                                    }
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_password_confirm_input")
+                            )
+
+                            if (!passwordLockError.isNullOrBlank()) {
+                                Text(
+                                    text = passwordLockError!!,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+
                             Button(
                                 onClick = {
                                     val cleanPass = adminPasswordInput.trim()
+                                    val cleanConfirm = adminPasswordConfirmInput.trim()
                                     if (appLockEnabledDraft && cleanPass.isBlank() && uiState.settings.effectiveAdminPassword.isBlank()) {
                                         passwordLockError = "أدخل كلمة مرور أولاً"
                                         return@Button
                                     }
+                                    if (cleanPass.isNotBlank() && cleanPass != cleanConfirm) {
+                                        passwordLockError = "كلمتا المرور غير متطابقتين"
+                                        return@Button
+                                    }
                                     onSaveAppLockSettings(appLockEnabledDraft, cleanPass)
                                     adminPasswordInput = ""
+                                    adminPasswordConfirmInput = ""
                                 },
-                                modifier = Modifier.testTag("save_app_password_btn")
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("save_app_password_btn")
                             ) {
-                                Text("حفظ")
+                                Text("حفظ كلمة مرور التطبيق")
                             }
-                        }
-
-                        if (!passwordLockError.isNullOrBlank()) {
-                            Text(
-                                text = passwordLockError!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
                         }
                     }
                 }
@@ -991,9 +1040,66 @@ fun SyncAndSettingsScreen(
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
             }
-            } else {
-                items(uiState.syncLogs, key = { it.id }) { log ->
-                    SyncLogCard(log = log)
+        } else {
+            items(uiState.syncLogs, key = { it.id }) { log ->
+                SyncLogCard(log = log)
+            }
+        }
+        }
+
+        // Permanent Creator Attribution & About Card
+        item {
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, RacingOrange.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("creator_about_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = RacingOrange
+                        )
+                        Text(
+                            text = "عن التطبيق والمؤسس",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                    Text(
+                        text = "ورشة خبراء هونداي • الإصدار ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "إعداد وتأسيس: صلاح السروري",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = RacingOrange,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "نسألكم الدعاء له بالرحمة والمغفرة ودوام الأجر، وأن يجعل الله هذا العمل علماً نافعاً وصدقةً جاريةً لكل من يستخدمه.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }
@@ -1009,8 +1115,16 @@ fun SyncAndSettingsScreen(
                     value = unlockAttemptPin,
                     onValueChange = { unlockAttemptPin = it },
                     label = { Text("أدخل كلمة مرور الإدارة") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showPinPromptPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPinPromptPassword = !showPinPromptPassword }) {
+                            Icon(
+                                imageVector = if (showPinPromptPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPinPromptPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1039,8 +1153,16 @@ fun SyncAndSettingsScreen(
                     value = staffPromptPasswordText,
                     onValueChange = { staffPromptPasswordText = it },
                     label = { Text("أدخل كلمة مرور الموظف") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showStaffPromptPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showStaffPromptPassword = !showStaffPromptPassword }) {
+                            Icon(
+                                imageVector = if (showStaffPromptPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showStaffPromptPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1113,6 +1235,8 @@ private fun StaffMemberEditorDialog(
     var phone by rememberSaveable(key) { mutableStateOf(initial?.phone ?: "") }
     var role by rememberSaveable(key) { mutableStateOf(initial?.role ?: UserRole.TECHNICIAN) }
     var password by rememberSaveable(key) { mutableStateOf(initial?.password ?: "") }
+    var confirmPassword by rememberSaveable(key) { mutableStateOf(initial?.password ?: "") }
+    var showPassword by rememberSaveable(key) { mutableStateOf(false) }
     var selectedPermissions by remember(key) {
         mutableStateOf(
             if (initial != null) {
@@ -1157,10 +1281,35 @@ private fun StaffMemberEditorDialog(
                         value = password,
                         onValueChange = { password = it; validationError = null },
                         label = { Text("كلمة المرور للدخول *") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("staff_password_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; validationError = null },
+                        label = { Text("تكرار كلمة المرور للتأكيد *") },
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("staff_confirm_password_input")
                     )
                 }
 
@@ -1231,6 +1380,10 @@ private fun StaffMemberEditorDialog(
                         validationError = "يرجى تعيين كلمة مرور للموظف"
                         return@Button
                     }
+                    if (initial == null && password.trim() != confirmPassword.trim()) {
+                        validationError = "كلمتا المرور غير متطابقتين"
+                        return@Button
+                    }
                     val updated = (initial ?: StaffMemberEntity(fullName = fullName.trim())).copy(
                         fullName = fullName.trim(),
                         phone = phone.trim(),
@@ -1258,6 +1411,8 @@ private fun ChangeStaffPasswordDialog(
     onSave: (String) -> Unit
 ) {
     var newPassword by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -1270,10 +1425,35 @@ private fun ChangeStaffPasswordDialog(
                     value = newPassword,
                     onValueChange = { newPassword = it; error = null },
                     label = { Text("كلمة المرور الجديدة *") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                            )
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("new_staff_password_input")
+                )
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; error = null },
+                    label = { Text("تكرار كلمة المرور الجديدة *") },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("confirm_new_staff_password_input")
                 )
                 if (error != null) {
                     Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -1285,6 +1465,10 @@ private fun ChangeStaffPasswordDialog(
                 onClick = {
                     if (newPassword.isBlank()) {
                         error = "أدخل كلمة المرور الجديدة"
+                        return@Button
+                    }
+                    if (newPassword.trim() != confirmPassword.trim()) {
+                        error = "كلمتا المرور غير متطابقتين"
                         return@Button
                     }
                     onSave(newPassword.trim())

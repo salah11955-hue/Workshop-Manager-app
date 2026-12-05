@@ -11,10 +11,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,11 +29,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -75,6 +84,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -82,6 +93,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -110,9 +122,12 @@ import com.example.ui.screens.RepairOrderDetailSheet
 import com.example.ui.screens.RepairsScreen
 import com.example.ui.screens.SyncAndSettingsScreen
 import com.example.ui.screens.SyncPreviewDialog
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.NavyMid
 import com.example.ui.theme.RacingOrange
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusAmberBg
+import kotlinx.coroutines.delay
 import com.example.ui.theme.WorkshopTheme
 import java.util.UUID
 
@@ -217,6 +232,14 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
         }
     }
 
+    var showCreatorSplash by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        if (showCreatorSplash) {
+            delay(2200L)
+            showCreatorSplash = false
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
@@ -233,24 +256,24 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
         }
     }
 
-    if (uiState.isAppLocked) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
-        ) { lockPadding ->
-            AppLockScreen(
-                workshopName = uiState.settings.workshopName,
-                staffMembers = uiState.staffMembers,
-                errorMessage = uiState.lockErrorMessage,
-                onClearError = { viewModel.clearLockError() },
-                onUnlockAdmin = { viewModel.unlockAsAdmin(it) },
-                onUnlockStaff = { staff, pass -> viewModel.unlockAsStaff(staff, pass) },
-                modifier = Modifier.padding(lockPadding)
-            )
-        }
-        return
-    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (uiState.isAppLocked) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+            ) { lockPadding ->
+                AppLockScreen(
+                    workshopName = uiState.settings.workshopName,
+                    staffMembers = uiState.staffMembers,
+                    errorMessage = uiState.lockErrorMessage,
+                    onClearError = { viewModel.clearLockError() },
+                    onUnlockAdmin = { viewModel.unlockAsAdmin(it) },
+                    onUnlockStaff = { staff, pass -> viewModel.unlockAsStaff(staff, pass) },
+                    modifier = Modifier.padding(lockPadding)
+                )
+            }
+        } else {
 
     BackHandler(enabled = currentTab != WorkshopTab.DASHBOARD) {
         currentTab = WorkshopTab.DASHBOARD
@@ -780,6 +803,120 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             onDismiss = { viewModel.dismissSyncPreview() },
             onConfirm = { mode -> viewModel.confirmPendingSync(mode) }
         )
+    }
+    } // end else !isAppLocked
+
+    AnimatedVisibility(
+        visible = showCreatorSplash,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        CreatorLaunchSplashOverlay(
+            workshopName = uiState.settings.workshopName,
+            onDismiss = { showCreatorSplash = false }
+        )
+    }
+    } // end root Box
+}
+
+@Composable
+private fun CreatorLaunchSplashOverlay(
+    workshopName: String,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF010E21), NavyDeep, NavyMid)
+                )
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(24.dp)
+            .testTag("creator_launch_splash"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 400.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                border = BorderStroke(2.5.dp, RacingOrange),
+                color = Color(0xFF010E21),
+                shadowElevation = 10.dp,
+                modifier = Modifier.size(116.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_workshop_logo_experts),
+                    contentDescription = stringResource(R.string.cd_workshop_logo),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = workshopName.ifBlank { "ورشة خبراء هونداي" },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "نظام إدارة الورشة والعملاء والفوترة",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, RacingOrange.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "إعداد وتأسيس: صلاح السروري",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = RacingOrange,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "نسألكم الدعاء له بالرحمة والمغفرة، وأن يجعله الله عملاً نافعاً وصدقةً جاريةً لمن ينتفع به من بعده",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.9f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Text(
+                text = "اضغط للمتابعة",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.6f)
+            )
+        }
     }
 }
 
