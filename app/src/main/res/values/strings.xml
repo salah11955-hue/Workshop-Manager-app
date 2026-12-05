@@ -40,6 +40,7 @@
     <string name="empty_repairs_desc">افتح أمر إصلاح جديد أو حوّل موعداً قائماً لبدء التتبع الفوري</string>
 
     <string name="cd_workshop_hero">رسم توضيحي لورشة صيانة السيارات</string>
+    <string name="cd_workshop_logo">شعار ورشة خبراء هونداي وفورد</string>
     <string name="cd_add_item">إضافة جديد</string>
     <string name="cd_back">رجوع</string>
     <string name="cd_search">بحث</string>

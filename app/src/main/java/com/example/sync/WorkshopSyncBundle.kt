@@ -6,6 +6,7 @@ import com.example.data.local.ExpenseEntity
 import com.example.data.local.InventoryPartEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
@@ -17,6 +18,7 @@ import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.SyncScope
+import com.example.model.UserRole
 import com.example.util.ArabicFormatters
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -41,7 +43,8 @@ data class WorkshopSyncBundle(
     val inventoryParts: List<SyncInventoryPartDto> = emptyList(),
     val servicePackages: List<SyncServicePackageDto> = emptyList(),
     val technicians: List<SyncTechnicianDto> = emptyList(),
-    val expenses: List<SyncExpenseDto> = emptyList()
+    val expenses: List<SyncExpenseDto> = emptyList(),
+    val staffMembers: List<SyncStaffMemberDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -173,6 +176,20 @@ data class SyncExpenseDto(
     val amount: Double = 0.0,
     val supplierOrNote: String = "",
     val incurredAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncStaffMemberDto(
+    val syncUuid: String,
+    val fullName: String,
+    val phone: String = "",
+    val role: String = UserRole.TECHNICIAN.name,
+    val password: String = "",
+    val permissionsJson: String = "[]",
+    val isSuspended: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false
 )
@@ -439,7 +456,8 @@ object SyncBundleCodec {
             bundle.inventoryParts.count { !it.isDeleted } +
             bundle.servicePackages.count { !it.isDeleted } +
             bundle.technicians.count { !it.isDeleted } +
-            bundle.expenses.count { !it.isDeleted }
+            bundle.expenses.count { !it.isDeleted } +
+            bundle.staffMembers.count { !it.isDeleted }
 
         return SyncPreviewSummary(
             bundle = bundle,
@@ -580,6 +598,32 @@ object SyncBundleCodec {
         amount = amount,
         supplierOrNote = supplierOrNote,
         incurredAt = incurredAt,
+        updatedAt = updatedAt,
+        isDeleted = isDeleted
+    )
+
+    fun StaffMemberEntity.toDto() = SyncStaffMemberDto(
+        syncUuid = syncUuid,
+        fullName = fullName,
+        phone = phone,
+        role = role.name,
+        password = password,
+        permissionsJson = permissionsJson,
+        isSuspended = isSuspended,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        isDeleted = isDeleted
+    )
+
+    fun SyncStaffMemberDto.toEntity() = StaffMemberEntity(
+        syncUuid = syncUuid,
+        fullName = fullName,
+        phone = phone,
+        role = runCatching { UserRole.valueOf(role) }.getOrDefault(UserRole.TECHNICIAN),
+        password = password,
+        permissionsJson = permissionsJson,
+        isSuspended = isSuspended,
+        createdAt = createdAt,
         updatedAt = updatedAt,
         isDeleted = isDeleted
     )

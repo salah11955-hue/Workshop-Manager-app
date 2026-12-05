@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +68,7 @@ import com.example.ui.theme.RacingOrange
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.StatusBlue
+import com.example.ui.theme.StatusBlueBg
 import com.example.ui.theme.StatusCrimson
 import com.example.ui.theme.StatusCrimsonBg
 import com.example.ui.theme.StatusEmerald
@@ -337,10 +339,17 @@ fun DviAndBodyDiagramPanel(
                 FilterChip(
                     selected = marked,
                     onClick = { editingZone = zone },
-                    label = { Text(zone.arabicLabel) },
+                    label = {
+                        Text(
+                            text = zone.arabicLabel,
+                            fontWeight = if (marked) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = RacingOrange.copy(alpha = 0.16f),
-                        selectedLabelColor = RacingOrange
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        labelColor = MaterialTheme.colorScheme.onSurface,
+                        selectedContainerColor = RacingOrange.copy(alpha = 0.22f),
+                        selectedLabelColor = MaterialTheme.colorScheme.onSurface
                     )
                 )
             }
@@ -351,6 +360,7 @@ fun DviAndBodyDiagramPanel(
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = StatusAmberBg,
+                    border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -364,6 +374,8 @@ fun DviAndBodyDiagramPanel(
                             text = "${marker.zoneLabel}: ${marker.severity.arabicLabel}" +
                                 if (marker.note.isNotBlank()) " — ${marker.note}" else "",
                             style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF0F172A),
+                            fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
@@ -430,9 +442,9 @@ fun DviAndBodyDiagramPanel(
                     ) {
                         listOf(DviCondition.GOOD, DviCondition.ATTENTION, DviCondition.URGENT).forEach { cond ->
                             val (selBg, selFg) = when (cond) {
-                                DviCondition.GOOD -> StatusEmeraldBg to StatusEmerald
-                                DviCondition.ATTENTION -> StatusAmberBg to StatusAmber
-                                DviCondition.URGENT -> StatusCrimsonBg to StatusCrimson
+                                DviCondition.GOOD -> StatusEmeraldBg to Color(0xFF065F46)
+                                DviCondition.ATTENTION -> StatusAmberBg to Color(0xFF92400E)
+                                DviCondition.URGENT -> StatusCrimsonBg to Color(0xFF991B1B)
                                 DviCondition.UNCHECKED -> Color.Transparent to MaterialTheme.colorScheme.onSurface
                             }
                             FilterChip(
@@ -441,8 +453,15 @@ fun DviAndBodyDiagramPanel(
                                     val nextCond = if (item.condition == cond) DviCondition.UNCHECKED else cond
                                     onDviChange(dviList.map { if (it.id == item.id) it.copy(condition = nextCond) else it })
                                 },
-                                label = { Text(cond.arabicLabel) },
+                                label = {
+                                    Text(
+                                        text = cond.arabicLabel,
+                                        fontWeight = if (item.condition == cond) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurface,
                                     selectedContainerColor = selBg,
                                     selectedLabelColor = selFg
                                 )
@@ -509,9 +528,23 @@ private fun AddZoneDamageDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
-        title = { Text("تسجيل حالة: ${zone.arabicLabel}") },
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        title = {
+            Text(
+                text = "تسجيل حالة: ${zone.arabicLabel}",
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "اختر نوع الضرر أو الملاحظة:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -519,10 +552,28 @@ private fun AddZoneDamageDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     DamageSeverity.entries.forEach { sev ->
+                        val isSelected = severity == sev
+                        val (selBg, selFg) = when (sev) {
+                            DamageSeverity.SCRATCH -> StatusAmberBg to Color(0xFF92400E)
+                            DamageSeverity.DENT -> RacingOrange to Color.White
+                            DamageSeverity.PAINT -> StatusBlueBg to Color(0xFF1E3A8A)
+                            DamageSeverity.BROKEN -> StatusCrimsonBg to Color(0xFF991B1B)
+                        }
                         FilterChip(
-                            selected = severity == sev,
+                            selected = isSelected,
                             onClick = { severity = sev },
-                            label = { Text(sev.arabicLabel) }
+                            label = {
+                                Text(
+                                    text = sev.arabicLabel,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                selectedContainerColor = selBg,
+                                selectedLabelColor = selFg
+                            )
                         )
                     }
                 }
@@ -531,6 +582,14 @@ private fun AddZoneDamageDialog(
                     onValueChange = { note = it },
                     label = { Text("تفاصيل الملاحظة (اختياري)") },
                     maxLines = 2,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedLabelColor = MaterialTheme.colorScheme.secondary,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        focusedBorderColor = MaterialTheme.colorScheme.secondary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }

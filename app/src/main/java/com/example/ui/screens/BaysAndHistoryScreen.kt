@@ -109,7 +109,11 @@ fun BaysAndHistoryScreen(
     val currency = uiState.settings.currencyLabel
     val distanceUnit = uiState.settings.distanceUnit
     val analytics = uiState.revenueAnalytics
-    val isAdmin = uiState.settings.activeRole == UserRole.ADMIN
+    val canManageExpenses = uiState.hasPermission(com.example.model.WorkshopPermission.MANAGE_EXPENSES_PROFITS)
+    val canViewFinancials = uiState.hasPermission(com.example.model.WorkshopPermission.VIEW_FINANCIALS_INVOICES)
+    val canDelete = uiState.hasPermission(com.example.model.WorkshopPermission.DELETE_RECORDS)
+    val canManageInventory = uiState.hasPermission(com.example.model.WorkshopPermission.MANAGE_INVENTORY)
+    val canManageCrm = uiState.hasPermission(com.example.model.WorkshopPermission.VIEW_CUSTOMERS_VEHICLES)
 
     val filteredVehicles = remember(uiState.vehicleHistories, uiState.vehicleSearchQuery) {
         val q = uiState.vehicleSearchQuery.trim().lowercase()
@@ -149,7 +153,7 @@ fun BaysAndHistoryScreen(
             when (activeSection) {
                 OpsSection.BAYS_AND_PROFIT -> {
                     item {
-                        if (isAdmin) {
+                        if (canManageExpenses) {
                             Text(
                                 text = "ملخص الإيرادات وصافي الربح",
                                 style = MaterialTheme.typography.titleMedium,
@@ -217,7 +221,7 @@ fun BaysAndHistoryScreen(
                                 ) {
                                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                                     Text(
-                                        text = "التقارير المالية مخفية في وضع ${uiState.settings.activeRole.arabicLabel}.",
+                                        text = "التقارير المالية وصافي الأرباح مقيدة حسب صلاحيات حساب «${uiState.activeDisplayName}».",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -311,7 +315,7 @@ fun BaysAndHistoryScreen(
                                 vehicle = vehicle,
                                 currency = currency,
                                 distanceUnit = distanceUnit,
-                                showFinancials = isAdmin,
+                                showFinancials = canViewFinancials,
                                 nowMillis = uiState.nowMillis,
                                 onOpenOrder = onOpenRepairOrder
                             )
@@ -325,7 +329,8 @@ fun BaysAndHistoryScreen(
                             customers = uiState.customers,
                             vehicles = uiState.vehicles,
                             distanceUnit = distanceUnit,
-                            canDelete = isAdmin,
+                            canEdit = canManageCrm,
+                            canDelete = canDelete,
                             onSaveCustomer = onSaveCustomer,
                             onDeleteCustomer = onDeleteCustomer,
                             onSaveVehicle = onSaveVehicle
@@ -339,7 +344,9 @@ fun BaysAndHistoryScreen(
                             parts = uiState.inventoryParts,
                             packages = uiState.servicePackages,
                             currency = currency,
-                            canEditFinancials = uiState.settings.activeRole != UserRole.TECHNICIAN,
+                            canManageInventory = canManageInventory,
+                            canEditFinancials = canViewFinancials,
+                            canDelete = canDelete,
                             onSavePart = onSavePart,
                             onAdjustStock = onAdjustStock,
                             onDeletePart = onDeletePart,
@@ -358,7 +365,7 @@ fun BaysAndHistoryScreen(
                             orders = uiState.repairOrders,
                             analytics = analytics,
                             currency = currency,
-                            isAdmin = isAdmin,
+                            isAdmin = canManageExpenses,
                             nowMillis = uiState.nowMillis,
                             onSaveTechnician = onSaveTechnician,
                             onDeleteTechnician = onDeleteTechnician,

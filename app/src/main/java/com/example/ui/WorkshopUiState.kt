@@ -7,12 +7,15 @@ import com.example.data.local.ExpenseEntity
 import com.example.data.local.InventoryPartEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.SyncLogEntity
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
 import com.example.model.AppointmentStatus
 import com.example.model.OrderType
 import com.example.model.RepairStage
+import com.example.model.UserRole
+import com.example.model.WorkshopPermission
 import com.example.model.WorkshopSettings
 import com.example.sync.SyncPreviewSummary
 
@@ -96,8 +99,13 @@ data class WorkshopUiState(
     val servicePackages: List<ServicePackageEntity> = emptyList(),
     val technicians: List<TechnicianEntity> = emptyList(),
     val expenses: List<ExpenseEntity> = emptyList(),
+    val staffMembers: List<StaffMemberEntity> = emptyList(),
     val syncLogs: List<SyncLogEntity> = emptyList(),
     val settings: WorkshopSettings = WorkshopSettings(),
+    val activeStaffMember: StaffMemberEntity? = null,
+    val activePermissions: Set<WorkshopPermission> = WorkshopPermission.entries.toSet(),
+    val isAppLocked: Boolean = false,
+    val lockErrorMessage: String? = null,
     val stats: WorkshopDashboardStats = WorkshopDashboardStats(),
     val bayOccupancy: List<BayOccupancyItem> = emptyList(),
     val revenueAnalytics: RevenueAnalytics = RevenueAnalytics(),
@@ -112,7 +120,17 @@ data class WorkshopUiState(
     val pendingSyncPreview: SyncPreviewSummary? = null,
     val nowMillis: Long = System.currentTimeMillis(),
     val isBusy: Boolean = false
-)
+) {
+    fun hasPermission(permission: WorkshopPermission): Boolean = permission in activePermissions
+
+    val isAdminSession: Boolean
+        get() = settings.activeRole == UserRole.ADMIN && activeStaffMember == null
+
+    val activeDisplayName: String
+        get() = activeStaffMember?.fullName?.takeIf { it.isNotBlank() }
+            ?: settings.activeStaffName.takeIf { it.isNotBlank() }
+            ?: settings.activeRole.arabicLabel.substringBefore(" (")
+}
 
 sealed interface WorkshopUiEvent {
     data class LaunchChooser(val intent: Intent) : WorkshopUiEvent

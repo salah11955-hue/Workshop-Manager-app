@@ -11,13 +11,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -29,8 +38,12 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -43,10 +56,13 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -58,21 +74,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppointmentEntity
+import com.example.data.local.RepairOrderEntity
+import com.example.data.local.TaskItemsCodec
 import com.example.model.AppThemeMode
+import com.example.model.AppointmentStatus
+import com.example.model.OrderType
+import com.example.model.RepairTaskItem
+import com.example.model.WorkshopOrderMatcher
+import com.example.model.WorkshopPermission
 import com.example.sync.WorkshopSyncManager
 import com.example.ui.WorkshopTab
 import com.example.ui.WorkshopUiEvent
 import com.example.ui.WorkshopViewModel
+import com.example.ui.screens.AppLockScreen
 import com.example.ui.screens.AppointmentEditorDialog
 import com.example.ui.screens.AppointmentsScreen
 import com.example.ui.screens.BaysAndHistoryScreen
@@ -82,7 +110,11 @@ import com.example.ui.screens.RepairOrderDetailSheet
 import com.example.ui.screens.RepairsScreen
 import com.example.ui.screens.SyncAndSettingsScreen
 import com.example.ui.screens.SyncPreviewDialog
+import com.example.ui.theme.RacingOrange
+import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.WorkshopTheme
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
 
@@ -148,6 +180,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
     var editingAppointmentId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showNewRepairDialog by rememberSaveable { mutableStateOf(false) }
     var selectedRepairOrderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingConvertConflict by remember { mutableStateOf<Pair<AppointmentEntity, RepairOrderEntity>?>(null) }
 
     val editingAppointment = remember(uiState.appointments, editingAppointmentId) {
         uiState.appointments.find { it.id == editingAppointmentId }
@@ -166,6 +199,57 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                     (cleanPlate.isNotBlank() && group.plateNumber.replace("\\s+".toRegex(), "").uppercase() == cleanPlate)
             }?.orders?.size ?: 1
         }
+    }
+
+    val handleConvertAppointment: (AppointmentEntity) -> Unit = { appt ->
+        val openOrder = WorkshopOrderMatcher.findOpenOrderForVehicle(
+            orders = uiState.repairOrders,
+            plateNumber = appt.plateNumber,
+            vinNumber = "",
+            customerPhone = appt.customerPhone,
+            vehicleMakeModel = appt.vehicleMakeModel
+        )
+        if (openOrder != null) {
+            pendingConvertConflict = appt to openOrder
+        } else {
+            viewModel.convertAppointmentToRepair(appt)
+            currentTab = WorkshopTab.REPAIRS
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is WorkshopUiEvent.LaunchChooser -> {
+                    runCatching { context.startActivity(event.intent) }
+                        .onFailure {
+                            snackbarHostState.showSnackbar("لا يوجد تطبيق متاح للمشاركة على هذا الجهاز")
+                        }
+                }
+                is WorkshopUiEvent.ShowMessage -> {
+                    snackbarHostState.showSnackbar(event.text)
+                }
+            }
+        }
+    }
+
+    if (uiState.isAppLocked) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        ) { lockPadding ->
+            AppLockScreen(
+                workshopName = uiState.settings.workshopName,
+                staffMembers = uiState.staffMembers,
+                errorMessage = uiState.lockErrorMessage,
+                onClearError = { viewModel.clearLockError() },
+                onUnlockAdmin = { viewModel.unlockAsAdmin(it) },
+                onUnlockStaff = { staff, pass -> viewModel.unlockAsStaff(staff, pass) },
+                modifier = Modifier.padding(lockPadding)
+            )
+        }
+        return
     }
 
     BackHandler(enabled = currentTab != WorkshopTab.DASHBOARD) {
@@ -196,22 +280,6 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
-            when (event) {
-                is WorkshopUiEvent.LaunchChooser -> {
-                    runCatching { context.startActivity(event.intent) }
-                        .onFailure {
-                            snackbarHostState.showSnackbar("لا يوجد تطبيق متاح للمشاركة على هذا الجهاز")
-                        }
-                }
-                is WorkshopUiEvent.ShowMessage -> {
-                    snackbarHostState.showSnackbar(event.text)
-                }
-            }
-        }
-    }
-
     val tabTitle = when (currentTab) {
         WorkshopTab.DASHBOARD -> stringResource(R.string.dashboard_title)
         WorkshopTab.BAYS -> stringResource(R.string.bays_title)
@@ -230,14 +298,55 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             topBar = {
                 CenterAlignedTopAppBar(
                     title = {
-                        Text(
-                            text = tabTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                border = BorderStroke(1.2.dp, RacingOrange),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_workshop_logo_1796499975335),
+                                    contentDescription = stringResource(R.string.cd_workshop_logo),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = tabTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "خبراء هونداي وفورد • ${uiState.activeDisplayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     },
                     actions = {
-                        if (uiState.settings.activeRole != com.example.model.UserRole.TECHNICIAN) {
+                        if (uiState.settings.appLockEnabled || uiState.staffMembers.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.lockAppNow() },
+                                modifier = Modifier.testTag("topbar_lock_app_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "قفل التطبيق"
+                                )
+                            }
+                        }
+                        if (uiState.hasPermission(WorkshopPermission.MANAGE_BACKUP_SYNC)) {
                             IconButton(
                                 onClick = { viewModel.shareSyncViaQuickShareOrBluetooth() },
                                 modifier = Modifier.testTag("topbar_quick_sync_btn")
@@ -295,26 +404,30 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             floatingActionButton = {
                 when (currentTab) {
                     WorkshopTab.APPOINTMENTS -> {
-                        FloatingActionButton(
-                            onClick = {
-                                editingAppointmentId = null
-                                showAppointmentEditor = true
-                            },
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.testTag("fab_new_appointment")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.action_new_appointment))
+                        if (uiState.hasPermission(WorkshopPermission.MANAGE_APPOINTMENTS)) {
+                            FloatingActionButton(
+                                onClick = {
+                                    editingAppointmentId = null
+                                    showAppointmentEditor = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.testTag("fab_new_appointment")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.action_new_appointment))
+                            }
                         }
                     }
                     WorkshopTab.REPAIRS -> {
-                        FloatingActionButton(
-                            onClick = { showNewRepairDialog = true },
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.testTag("fab_new_repair")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.action_new_repair))
+                        if (uiState.hasPermission(WorkshopPermission.CREATE_EDIT_REPAIRS)) {
+                            FloatingActionButton(
+                                onClick = { showNewRepairDialog = true },
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                modifier = Modifier.testTag("fab_new_repair")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.action_new_repair))
+                            }
                         }
                     }
                     else -> Unit
@@ -372,10 +485,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 onOpenNewRepair = { showNewRepairDialog = true },
                                 onOpenRepairDetail = { selectedRepairOrderId = it.id },
                                 onAdvanceRepairStage = { viewModel.advanceRepairStage(it) },
-                                onConvertAppointment = {
-                                    viewModel.convertAppointmentToRepair(it)
-                                    currentTab = WorkshopTab.REPAIRS
-                                },
+                                onConvertAppointment = { handleConvertAppointment(it) },
                                 onShareReminder = { viewModel.shareMaintenanceReminder(it) },
                                 onQuickShareSync = { viewModel.shareSyncViaQuickShareOrBluetooth() },
                                 onLoadDemoData = { viewModel.loadDemoData() },
@@ -419,10 +529,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 onUpdateStatus = { appt, status ->
                                     viewModel.updateAppointmentStatus(appt, status)
                                 },
-                                onConvertToRepair = {
-                                    viewModel.convertAppointmentToRepair(it)
-                                    currentTab = WorkshopTab.REPAIRS
-                                },
+                                onConvertToRepair = { handleConvertAppointment(it) },
                                 onDeleteAppointment = { viewModel.deleteAppointment(it) },
                                 modifier = contentModifier
                             )
@@ -458,7 +565,13 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 },
                                 onSaveSettings = { viewModel.updateSettings(it) },
                                 onSwitchRole = { role, pin -> viewModel.switchRole(role, pin) },
-                                onSaveAdminPin = { viewModel.saveAdminPin(it) },
+                                onSwitchToStaff = { staff, pass -> viewModel.switchToStaffProfile(staff, pass) },
+                                onSaveAppLockSettings = { enabled, pass -> viewModel.saveAppLockSettings(enabled, pass) },
+                                onLockAppNow = { viewModel.lockAppNow() },
+                                onSaveStaffMember = { viewModel.saveStaffMember(it) },
+                                onUpdateStaffPassword = { id, pass -> viewModel.updateStaffPassword(id, pass) },
+                                onSetStaffSuspended = { id, suspended -> viewModel.setStaffSuspended(id, suspended) },
+                                onDeleteStaffMember = { id -> viewModel.deleteStaffMember(id) },
                                 onLoadDemoData = { viewModel.loadDemoData() },
                                 onClearSyncLogs = { viewModel.clearSyncLogs() },
                                 modifier = contentModifier
@@ -488,10 +601,110 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             customers = uiState.customers,
             vehicles = uiState.vehicles,
             technicians = uiState.technicians,
+            existingOrders = uiState.repairOrders,
             onDismiss = { showNewRepairDialog = false },
             onSave = { order ->
                 viewModel.saveRepairOrder(order)
                 showNewRepairDialog = false
+            },
+            onMergeIntoExisting = { existing, draft ->
+                viewModel.mergeNewRepairIntoExistingOrder(existing, draft) { mergedId ->
+                    selectedRepairOrderId = mergedId
+                }
+                showNewRepairDialog = false
+            }
+        )
+    }
+
+    pendingConvertConflict?.let { (appt, openOrder) ->
+        AlertDialog(
+            onDismissRequest = { pendingConvertConflict = null },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = StatusAmber)
+                    Text("يوجد أمر إصلاح مفتوح للسيارة", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "المركبة «${openOrder.vehicleMakeModel}» لديها أمر إصلاح مفتوح حالياً قبل التسليم:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StatusAmberBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("${openOrder.orderCode} • ${openOrder.stage.arabicLabel}", fontWeight = FontWeight.Bold, color = androidx.compose.ui.graphics.Color(0xFF92400E))
+                            Text(openOrder.issueSummary, style = MaterialTheme.typography.bodySmall, color = androidx.compose.ui.graphics.Color(0xFF0F172A))
+                        }
+                    }
+                    Text(
+                        text = "هل تريد إضافة خدمة الموعد (${appt.serviceType}) إلى الأمر السابق أم فتح أمر إصلاح جديد مستقل؟",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            val draft = RepairOrderEntity(
+                                orderCode = "",
+                                orderType = OrderType.REPAIR_ORDER,
+                                customerName = appt.customerName,
+                                customerPhone = appt.customerPhone,
+                                vehicleMakeModel = appt.vehicleMakeModel,
+                                plateNumber = appt.plateNumber,
+                                issueSummary = appt.serviceType,
+                                mechanicNotes = appt.notes,
+                                partsJson = TaskItemsCodec.encode(
+                                    listOf(
+                                        RepairTaskItem(
+                                            id = UUID.randomUUID().toString(),
+                                            title = appt.serviceType,
+                                            cost = appt.estimatedCost,
+                                            isDone = false
+                                        )
+                                    )
+                                )
+                            )
+                            viewModel.mergeNewRepairIntoExistingOrder(openOrder, draft) { mergedId ->
+                                selectedRepairOrderId = mergedId
+                            }
+                            viewModel.updateAppointmentStatus(appt, AppointmentStatus.IN_SERVICE)
+                            pendingConvertConflict = null
+                            currentTab = WorkshopTab.REPAIRS
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("conflict_appt_merge_btn")
+                    ) {
+                        Text("إضافة للأمر السابق (${openOrder.orderCode})")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.convertAppointmentToRepair(appt)
+                                pendingConvertConflict = null
+                                currentTab = WorkshopTab.REPAIRS
+                            },
+                            modifier = Modifier.weight(1f).testTag("conflict_appt_create_new_btn")
+                        ) {
+                            Text("أمر جديد مستقل")
+                        }
+                        TextButton(
+                            onClick = { pendingConvertConflict = null },
+                            modifier = Modifier.weight(0.6f)
+                        ) {
+                            Text("تراجع")
+                        }
+                    }
+                }
             }
         )
     }
@@ -501,7 +714,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             order = selectedRepairOrder,
             currency = uiState.settings.currencyLabel,
             distanceUnit = uiState.settings.distanceUnit,
-            activeRole = uiState.settings.activeRole,
+            activePermissions = uiState.activePermissions,
             inventoryParts = uiState.inventoryParts,
             servicePackages = uiState.servicePackages,
             nowMillis = uiState.nowMillis,

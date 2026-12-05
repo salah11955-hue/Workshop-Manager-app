@@ -10,6 +10,7 @@ import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
 import com.example.model.SyncDirection
+import com.example.model.UserRole
 import java.util.UUID
 
 @Entity(
@@ -175,6 +176,24 @@ data class ExpenseEntity(
     val amount: Double = 0.0,
     val supplierOrNote: String = "",
     val incurredAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isDeleted: Boolean = false
+)
+
+@Entity(
+    tableName = "staff_members",
+    indices = [Index(value = ["syncUuid"], unique = true)]
+)
+data class StaffMemberEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val syncUuid: String = UUID.randomUUID().toString(),
+    val fullName: String,
+    val phone: String = "",
+    val role: UserRole = UserRole.TECHNICIAN,
+    val password: String = "",
+    val permissionsJson: String = "[]",
+    val isSuspended: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false
 )

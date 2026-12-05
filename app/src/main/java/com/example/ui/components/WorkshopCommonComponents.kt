@@ -263,8 +263,8 @@ fun WorkshopKpiCard(
 fun EmptyWorkshopState(
     title: String,
     description: String,
-    primaryActionLabel: String,
-    onPrimaryAction: () -> Unit,
+    primaryActionLabel: String? = null,
+    onPrimaryAction: (() -> Unit)? = null,
     secondaryActionLabel: String? = null,
     onSecondaryAction: (() -> Unit)? = null,
     icon: ImageVector = Icons.Rounded.DirectionsCar,
@@ -311,23 +311,29 @@ fun EmptyWorkshopState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        if ((primaryActionLabel != null && onPrimaryAction != null) ||
+            (secondaryActionLabel != null && onSecondaryAction != null)
         ) {
-            Button(
-                onClick = onPrimaryAction,
-                modifier = Modifier.testTag("empty_primary_action")
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(primaryActionLabel)
-            }
-            if (secondaryActionLabel != null && onSecondaryAction != null) {
-                OutlinedButton(
-                    onClick = onSecondaryAction,
-                    modifier = Modifier.testTag("empty_secondary_action")
-                ) {
-                    Text(secondaryActionLabel)
+                if (primaryActionLabel != null && onPrimaryAction != null) {
+                    Button(
+                        onClick = onPrimaryAction,
+                        modifier = Modifier.testTag("empty_primary_action")
+                    ) {
+                        Text(primaryActionLabel)
+                    }
+                }
+                if (secondaryActionLabel != null && onSecondaryAction != null) {
+                    OutlinedButton(
+                        onClick = onSecondaryAction,
+                        modifier = Modifier.testTag("empty_secondary_action")
+                    ) {
+                        Text(secondaryActionLabel)
+                    }
                 }
             }
         }

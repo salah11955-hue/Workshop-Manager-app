@@ -77,6 +77,7 @@ fun CustomersAndVehiclesPanel(
     customers: List<CustomerEntity>,
     vehicles: List<VehicleEntity>,
     distanceUnit: DistanceUnit,
+    canEdit: Boolean,
     canDelete: Boolean,
     onSaveCustomer: (CustomerEntity) -> Unit,
     onDeleteCustomer: (Long) -> Unit,
@@ -112,13 +113,15 @@ fun CustomersAndVehiclesPanel(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            FilledTonalButton(
-                onClick = { showAddCustomer = true },
-                modifier = Modifier.testTag("crm_add_customer_btn")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("عميل جديد")
+            if (canEdit) {
+                FilledTonalButton(
+                    onClick = { showAddCustomer = true },
+                    modifier = Modifier.testTag("crm_add_customer_btn")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("عميل جديد")
+                }
             }
         }
 
@@ -195,9 +198,11 @@ fun CustomersAndVehiclesPanel(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { showAddVehicleForCustomerUuid = customer.syncUuid }) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Text("مركبة")
+                                if (canEdit) {
+                                    TextButton(onClick = { showAddVehicleForCustomerUuid = customer.syncUuid }) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text("مركبة")
+                                    }
                                 }
                                 if (canDelete) {
                                     IconButton(onClick = { onDeleteCustomer(customer.id) }) {
@@ -308,7 +313,9 @@ fun InventoryAndPackagesPanel(
     parts: List<InventoryPartEntity>,
     packages: List<ServicePackageEntity>,
     currency: String,
+    canManageInventory: Boolean,
     canEditFinancials: Boolean,
+    canDelete: Boolean,
     onSavePart: (InventoryPartEntity) -> Unit,
     onAdjustStock: (String, Int) -> Unit,
     onDeletePart: (Long) -> Unit,
@@ -342,21 +349,23 @@ fun InventoryAndPackagesPanel(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (parts.isEmpty() && packages.isEmpty()) {
-                    OutlinedButton(onClick = onSeedDefaults, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RacingOrange, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("كتالوج فورد/هونداي")
+            if (canManageInventory) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (parts.isEmpty() && packages.isEmpty()) {
+                        OutlinedButton(onClick = onSeedDefaults, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = RacingOrange, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("كتالوج فورد/هونداي")
+                        }
                     }
-                }
-                FilledTonalButton(
-                    onClick = { showAddPart = true },
-                    modifier = Modifier.testTag("inventory_add_part_btn")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("قطعة")
+                    FilledTonalButton(
+                        onClick = { showAddPart = true },
+                        modifier = Modifier.testTag("inventory_add_part_btn")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("قطعة")
+                    }
                 }
             }
         }
@@ -441,13 +450,15 @@ fun InventoryAndPackagesPanel(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onAdjustStock(part.syncUuid, -1) }) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "إنقاص الكمية", tint = StatusCrimson)
+                                if (canManageInventory) {
+                                    IconButton(onClick = { onAdjustStock(part.syncUuid, -1) }) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "إنقاص الكمية", tint = StatusCrimson)
+                                    }
+                                    IconButton(onClick = { onAdjustStock(part.syncUuid, +1) }) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "زيادة الكمية", tint = StatusEmerald)
+                                    }
                                 }
-                                IconButton(onClick = { onAdjustStock(part.syncUuid, +1) }) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "زيادة الكمية", tint = StatusEmerald)
-                                }
-                                if (canEditFinancials) {
+                                if (canDelete) {
                                     IconButton(onClick = { onDeletePart(part.id) }) {
                                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
                                     }
@@ -487,10 +498,12 @@ fun InventoryAndPackagesPanel(
                     fontWeight = FontWeight.Bold
                 )
             }
-            FilledTonalButton(onClick = { showAddPackage = true }) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("باقة جديدة")
+            if (canManageInventory) {
+                FilledTonalButton(onClick = { showAddPackage = true }) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("باقة جديدة")
+                }
             }
         }
 
@@ -521,7 +534,7 @@ fun InventoryAndPackagesPanel(
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
-                    if (canEditFinancials) {
+                    if (canDelete) {
                         IconButton(onClick = { onDeletePackage(pkg.id) }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error)
                         }
@@ -562,6 +575,7 @@ private fun AddCustomerDialog(
     var name by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     var notes by rememberSaveable { mutableStateOf("") }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -569,13 +583,22 @@ private fun AddCustomerDialog(
         title = { Text("إضافة ملف عميل") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم العميل *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; validationError = null }, label = { Text("اسم العميل *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("رقم الجوال") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("ملاحظات") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { if (name.isNotBlank()) onSave(name.trim(), phone.trim(), notes.trim()) }) {
+            Button(onClick = {
+                if (name.isBlank()) {
+                    validationError = "يرجى إدخال اسم العميل"
+                } else {
+                    onSave(name.trim(), phone.trim(), notes.trim())
+                }
+            }) {
                 Text("حفظ")
             }
         },
@@ -593,6 +616,7 @@ private fun AddVehicleDialog(
     var makeModel by rememberSaveable { mutableStateOf("") }
     var plate by rememberSaveable { mutableStateOf("") }
     var mileage by rememberSaveable { mutableStateOf("") }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
     val decoded = remember(vin) { VinDecoder.decode(vin) }
 
     AlertDialog(
@@ -608,6 +632,7 @@ private fun AddVehicleDialog(
                         val d = VinDecoder.decode(input)
                         if (d != null && makeModel.isBlank()) {
                             makeModel = d.summaryLabel
+                            validationError = null
                         }
                     },
                     label = { Text("رقم الشاسيه VIN (يفك الترميز تلقائياً)") },
@@ -621,7 +646,7 @@ private fun AddVehicleDialog(
                         bgColor = StatusEmeraldBg
                     )
                 }
-                OutlinedTextField(value = makeModel, onValueChange = { makeModel = it }, label = { Text("السيارة والموديل *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = makeModel, onValueChange = { makeModel = it; validationError = null }, label = { Text("السيارة والموديل *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = plate, onValueChange = { plate = it }, label = { Text("رقم اللوحة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     value = mileage,
@@ -631,11 +656,16 @@ private fun AddVehicleDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (makeModel.isNotBlank()) {
+                if (makeModel.isBlank()) {
+                    validationError = "يرجى إدخال نوع السيارة والموديل"
+                } else {
                     onSave(
                         makeModel.trim(),
                         plate.trim(),
@@ -664,6 +694,7 @@ private fun AddInventoryPartDialog(
     var cost by rememberSaveable { mutableStateOf("") }
     var sell by rememberSaveable { mutableStateOf("") }
     var supplier by rememberSaveable { mutableStateOf("") }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -674,7 +705,7 @@ private fun AddInventoryPartDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم القطعة *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; validationError = null }, label = { Text("اسم القطعة *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = partNumber, onValueChange = { partNumber = it }, label = { Text("رقم القطعة (Part #)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("العلامة التجارية") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -686,11 +717,16 @@ private fun AddInventoryPartDialog(
                     OutlinedTextField(value = sell, onValueChange = { sell = it }, label = { Text("سعر البيع ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(value = supplier, onValueChange = { supplier = it }, label = { Text("المورد") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (name.isNotBlank()) {
+                if (name.isBlank()) {
+                    validationError = "يرجى إدخال اسم قطعة الغيار"
+                } else {
                     onSave(
                         InventoryPartEntity(
                             partNumber = partNumber.trim(),
@@ -721,6 +757,7 @@ private fun AddServicePackageDialog(
     var labor by rememberSaveable { mutableStateOf("") }
     var itemTitle by rememberSaveable { mutableStateOf("") }
     var itemCost by rememberSaveable { mutableStateOf("") }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -728,16 +765,21 @@ private fun AddServicePackageDialog(
         title = { Text("إنشاء باقة صيانة جاهزة") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("اسم الباقة * (مثل: صيانة 20 ألف كم)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it; validationError = null }, label = { Text("اسم الباقة * (مثل: صيانة 20 ألف كم)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("الوصف المختصر") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = labor, onValueChange = { labor = it }, label = { Text("أجور اليد الافتراضية ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = itemTitle, onValueChange = { itemTitle = it }, label = { Text("بند / قطعة رئيسية ضمن الباقة") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = itemCost, onValueChange = { itemCost = it }, label = { Text("سعر البند ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (title.isNotBlank()) {
+                if (title.isBlank()) {
+                    validationError = "يرجى إدخال اسم الباقة"
+                } else {
                     val items = if (itemTitle.isNotBlank()) {
                         listOf(ServicePackageItemDto(itemTitle.trim(), itemCost.toDoubleOrNull() ?: 0.0))
                     } else emptyList()

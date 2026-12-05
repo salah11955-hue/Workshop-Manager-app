@@ -85,9 +85,43 @@ enum class ExpenseCategory(val arabicLabel: String) {
 }
 
 enum class UserRole(val arabicLabel: String, val description: String) {
-    ADMIN("الإدارة (كامل الصلاحيات)", "وصول كامل للتقارير المالية، المصروفات، الحذف، والإعدادات"),
-    RECEPTION("الاستقبال", "إدارة المواعيد، العملاء، أوامر الإصلاح وعروض الأسعار دون حذف أو تقارير مالية"),
-    TECHNICIAN("الفني", "متابعة مراحل الإصلاح، الفحص الرقمي DVI، الصور، ومؤقت العمل فقط")
+    ADMIN("المدير العام (كامل الصلاحيات)", "وصول كامل لإدارة الورشة والموظفين والمالية والإعدادات"),
+    RECEPTION("الاستقبال", "إدارة المواعيد، العملاء، أوامر الإصلاح وعروض الأسعار"),
+    TECHNICIAN("الفني", "متابعة مراحل الإصلاح، الفحص الرقمي DVI، الصور، ومؤقت العمل"),
+    INVENTORY_MANAGER("مسؤول المخازن", "إدارة المخزون وقطع الغيار وباقات الصيانة والتنبيهات")
+}
+
+enum class WorkshopPermission(val arabicLabel: String, val description: String) {
+    MANAGE_APPOINTMENTS("إدارة المواعيد", "إضافة وتعديل وتحويل مواعيد العملاء"),
+    CREATE_EDIT_REPAIRS("فتح وتعديل أوامر الإصلاح", "إنشاء أوامر إصلاح وعروض أسعار وتعديلها"),
+    UPDATE_REPAIR_PROGRESS("المراحل والفحص DVI والصور", "تغيير مرحلة العمل وتعبئة الفحص وإرفاق الصور"),
+    VIEW_CUSTOMERS_VEHICLES("العملاء وسجل المركبات", "إضافة وتعديل ملفات العملاء والمركبات"),
+    MANAGE_INVENTORY("إدارة المخزون والباقات", "إضافة قطع الغيار وصرفها وتعديل الكميات"),
+    VIEW_FINANCIALS_INVOICES("الفواتير والمبالغ المالية", "عرض الأسعار والأجور والخصم والطباعة PDF"),
+    DELETE_RECORDS("حذف السجلات والأوامر", "صلاحية حذف الأوامر والمواعيد والقطع"),
+    MANAGE_EXPENSES_PROFITS("المصروفات وصافي الربح", "عرض الإيرادات والأرباح وتسجيل المصروفات"),
+    MANAGE_BACKUP_SYNC("النسخ والمزامنة والإعدادات", "إجراء النسخ الاحتياطي وتعديل إعدادات الورشة");
+
+    companion object {
+        fun defaultForRole(role: UserRole): Set<WorkshopPermission> = when (role) {
+            UserRole.ADMIN -> entries.toSet()
+            UserRole.RECEPTION -> setOf(
+                MANAGE_APPOINTMENTS,
+                CREATE_EDIT_REPAIRS,
+                UPDATE_REPAIR_PROGRESS,
+                VIEW_CUSTOMERS_VEHICLES,
+                VIEW_FINANCIALS_INVOICES
+            )
+            UserRole.TECHNICIAN -> setOf(
+                UPDATE_REPAIR_PROGRESS
+            )
+            UserRole.INVENTORY_MANAGER -> setOf(
+                MANAGE_INVENTORY,
+                VIEW_CUSTOMERS_VEHICLES,
+                VIEW_FINANCIALS_INVOICES
+            )
+        }
+    }
 }
 
 enum class SyncDirection(val arabicLabel: String) {
@@ -256,8 +290,57 @@ data class WorkshopSettings(
     val defaultTaxPercent: Double = 15.0,
     val lastSyncTimestamp: Long = 0L,
     val adminPin: String = "",
-    val activeRole: UserRole = UserRole.ADMIN
-)
+    val activeRole: UserRole = UserRole.ADMIN,
+    val appLockEnabled: Boolean = false,
+    val appPassword: String = "",
+    val activeStaffUuid: String = "",
+    val activeStaffName: String = ""
+) {
+    val effectiveAdminPassword: String
+        get() = appPassword.ifBlank { adminPin }
+}
+
+object WorkshopOrderMatcher {
+    fun normalizePlate(plate: String): String =
+        plate.replace("\\s+".toRegex(), "").uppercase()
+
+    fun normalizeVin(vin: String): String =
+        vin.replace("\\s+".toRegex(), "").uppercase()
+
+    fun normalizePhone(phone: String): String =
+        phone.filter { it.isDigit() }
+
+    fun findOpenOrderForVehicle(
+        orders: List<com.example.data.local.RepairOrderEntity>,
+        plateNumber: String,
+        vinNumber: String,
+        customerPhone: String,
+        vehicleMakeModel: String
+    ): com.example.data.local.RepairOrderEntity? {
+        val cleanVin = normalizeVin(vinNumber)
+        val cleanPlate = normalizePlate(plateNumber)
+        val cleanPhone = normalizePhone(customerPhone)
+        val cleanModel = vehicleMakeModel.trim().lowercase()
+
+        return orders.firstOrNull { existing ->
+            if (existing.isDeleted || existing.orderType != OrderType.REPAIR_ORDER || !existing.stage.isActiveInBay()) {
+                return@firstOrNull false
+            }
+            val existingVin = normalizeVin(existing.vinNumber)
+            val existingPlate = normalizePlate(existing.plateNumber)
+            val existingPhone = normalizePhone(existing.customerPhone)
+            val existingModel = existing.vehicleMakeModel.trim().lowercase()
+
+            when {
+                cleanVin.length >= 4 && existingVin == cleanVin -> true
+                cleanPlate.length >= 2 && existingPlate == cleanPlate -> true
+                cleanPhone.length >= 6 && existingPhone == cleanPhone &&
+                    cleanModel.isNotBlank() && existingModel == cleanModel -> true
+                else -> false
+            }
+        }
+    }
+}
 
 object WorkshopBays {
     val standardBays = listOf(

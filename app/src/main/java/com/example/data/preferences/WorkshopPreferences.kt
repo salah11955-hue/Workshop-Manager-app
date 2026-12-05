@@ -3,6 +3,7 @@ package com.example.data.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -28,12 +29,18 @@ class WorkshopPreferences(private val context: Context) {
         val LAST_SYNC_TIMESTAMP = longPreferencesKey("last_sync_timestamp")
         val ADMIN_PIN = stringPreferencesKey("admin_pin")
         val ACTIVE_ROLE = stringPreferencesKey("active_role")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        val APP_PASSWORD = stringPreferencesKey("app_password")
+        val ACTIVE_STAFF_UUID = stringPreferencesKey("active_staff_uuid")
+        val ACTIVE_STAFF_NAME = stringPreferencesKey("active_staff_name")
     }
 
     val settingsFlow: Flow<WorkshopSettings> = context.workshopDataStore.data.map { prefs ->
         val themeStr = prefs[Keys.THEME_MODE] ?: AppThemeMode.SYSTEM.name
         val unitStr = prefs[Keys.DISTANCE_UNIT] ?: DistanceUnit.KM.name
         val roleStr = prefs[Keys.ACTIVE_ROLE] ?: UserRole.ADMIN.name
+        val legacyPin = prefs[Keys.ADMIN_PIN] ?: ""
+        val storedPassword = prefs[Keys.APP_PASSWORD] ?: ""
         WorkshopSettings(
             workshopName = prefs[Keys.WORKSHOP_NAME] ?: "خبراء هونداي وفورد لصيانة السيارات",
             deviceLabel = prefs[Keys.DEVICE_LABEL] ?: android.os.Build.MODEL.orEmpty().ifBlank { "جهاز الورشة" },
@@ -42,8 +49,12 @@ class WorkshopPreferences(private val context: Context) {
             distanceUnit = runCatching { DistanceUnit.valueOf(unitStr) }.getOrDefault(DistanceUnit.KM),
             defaultTaxPercent = prefs[Keys.DEFAULT_TAX_PERCENT] ?: 15.0,
             lastSyncTimestamp = prefs[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
-            adminPin = prefs[Keys.ADMIN_PIN] ?: "",
-            activeRole = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.ADMIN)
+            adminPin = legacyPin,
+            activeRole = runCatching { UserRole.valueOf(roleStr) }.getOrDefault(UserRole.ADMIN),
+            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            appPassword = storedPassword.ifBlank { legacyPin },
+            activeStaffUuid = prefs[Keys.ACTIVE_STAFF_UUID] ?: "",
+            activeStaffName = prefs[Keys.ACTIVE_STAFF_NAME] ?: ""
         )
     }
 
@@ -60,15 +71,31 @@ class WorkshopPreferences(private val context: Context) {
         }
     }
 
-    suspend fun updateActiveRole(role: UserRole) {
+    suspend fun updateActiveRole(role: UserRole, staffUuid: String = "", staffName: String = "") {
         context.workshopDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_ROLE] = role.name
+            prefs[Keys.ACTIVE_STAFF_UUID] = staffUuid
+            prefs[Keys.ACTIVE_STAFF_NAME] = staffName
         }
     }
 
     suspend fun updateAdminPin(pin: String) {
+        val clean = pin.trim()
         context.workshopDataStore.edit { prefs ->
-            prefs[Keys.ADMIN_PIN] = pin.trim()
+            prefs[Keys.ADMIN_PIN] = clean
+            prefs[Keys.APP_PASSWORD] = clean
+            if (clean.isBlank()) {
+                prefs[Keys.APP_LOCK_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun updateAppLock(enabled: Boolean, newPassword: String) {
+        val clean = newPassword.trim()
+        context.workshopDataStore.edit { prefs ->
+            prefs[Keys.APP_PASSWORD] = clean
+            prefs[Keys.ADMIN_PIN] = clean
+            prefs[Keys.APP_LOCK_ENABLED] = enabled && clean.isNotBlank()
         }
     }
 

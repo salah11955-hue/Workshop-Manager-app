@@ -282,6 +282,7 @@ private fun AddTechnicianDialog(
     var specialty by rememberSaveable { mutableStateOf("ميكانيكا وكهرباء") }
     var phone by rememberSaveable { mutableStateOf("") }
     var hourly by rememberSaveable { mutableStateOf("40") }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -289,15 +290,20 @@ private fun AddTechnicianDialog(
         title = { Text("إضافة فني للورشة") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الفني *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; validationError = null }, label = { Text("اسم الفني *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = specialty, onValueChange = { specialty = it }, label = { Text("التخصص (هونداي / فورد / تكييف)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("رقم الجوال") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = hourly, onValueChange = { hourly = it }, label = { Text("تكلفة الساعة ($currency)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
-                if (name.isNotBlank()) {
+                if (name.isBlank()) {
+                    validationError = "يرجى إدخال اسم الفني"
+                } else {
                     onSave(
                         TechnicianEntity(
                             name = name.trim(),
@@ -323,6 +329,7 @@ private fun AddExpenseDialog(
     var category by rememberSaveable { mutableStateOf(ExpenseCategory.PARTS_PURCHASE) }
     var amount by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -330,7 +337,7 @@ private fun AddExpenseDialog(
         title = { Text("تسجيل مصروف تشغيلي") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("وصف المصروف *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it; validationError = null }, label = { Text("وصف المصروف *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -345,14 +352,19 @@ private fun AddExpenseDialog(
                         )
                     }
                 }
-                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("المبلغ ($currency) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = amount, onValueChange = { amount = it; validationError = null }, label = { Text("المبلغ ($currency) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("المورد أو ملاحظات") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
             Button(onClick = {
                 val amt = amount.toDoubleOrNull() ?: 0.0
-                if (title.isNotBlank() && amt > 0.0) {
+                if (title.isBlank() || amt <= 0.0) {
+                    validationError = "يرجى إدخال وصف المصروف ومبلغ أكبر من صفر"
+                } else {
                     onSave(ExpenseEntity(title = title.trim(), category = category, amount = amt, supplierOrNote = note.trim()))
                 }
             }) { Text("تسجيل") }

@@ -98,8 +98,8 @@ import com.example.model.InvoiceCalculator
 import com.example.model.OrderType
 import com.example.model.PhotoPhase
 import com.example.model.RepairStage
-import com.example.model.UserRole
 import com.example.model.VehicleDamageMarker
+import com.example.model.WorkshopPermission
 import com.example.ui.components.LicensePlateBadge
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.paymentStatusColors
@@ -120,7 +120,7 @@ fun RepairOrderDetailSheet(
     order: RepairOrderEntity,
     currency: String,
     distanceUnit: DistanceUnit = DistanceUnit.KM,
-    activeRole: UserRole = UserRole.ADMIN,
+    activePermissions: Set<WorkshopPermission> = WorkshopPermission.entries.toSet(),
     inventoryParts: List<InventoryPartEntity> = emptyList(),
     servicePackages: List<ServicePackageEntity> = emptyList(),
     nowMillis: Long,
@@ -240,8 +240,10 @@ fun RepairOrderDetailSheet(
         paidAmount = paidVal
     )
     val (payFg, payBg) = paymentStatusColors(totals.computedPaymentStatus)
-    val showFinancials = activeRole != UserRole.TECHNICIAN
-    val canDelete = activeRole == UserRole.ADMIN
+    val showFinancials = WorkshopPermission.VIEW_FINANCIALS_INVOICES in activePermissions
+    val canDelete = WorkshopPermission.DELETE_RECORDS in activePermissions
+    val canManageInventory = WorkshopPermission.MANAGE_INVENTORY in activePermissions
+    val canUpdateProgress = WorkshopPermission.UPDATE_REPAIR_PROGRESS in activePermissions
     val totalTimerMillis = order.trackedWorkMillis +
         (order.activeTimerStartedAt?.let { (nowMillis - it).coerceAtLeast(0L) } ?: 0L)
     val timerRunning = order.activeTimerStartedAt != null
@@ -385,47 +387,52 @@ fun RepairOrderDetailSheet(
                             Icon(
                                 Icons.Rounded.Timer,
                                 contentDescription = null,
-                                tint = if (timerRunning) StatusEmerald else MaterialTheme.colorScheme.primary
+                                tint = if (timerRunning) Color(0xFF065F46) else MaterialTheme.colorScheme.primary
                             )
                             Column {
                                 Text(
                                     text = if (timerRunning) "مؤقت الفني يعمل الآن" else "مؤقت ساعات العمل (Time Clock)",
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (timerRunning) Color(0xFF0F172A) else MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "الوقت المسجل: ${formatTimerDuration(totalTimerMillis)} (ساعة:دقيقة)",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (timerRunning) Color(0xFF065F46) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        FilledTonalButton(
-                            onClick = onToggleWorkTimer,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("toggle_work_timer_btn")
-                        ) {
-                            Icon(
-                                if (timerRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (timerRunning) "إيقاف" else "بدء")
+                        if (canUpdateProgress) {
+                            FilledTonalButton(
+                                onClick = onToggleWorkTimer,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("toggle_work_timer_btn")
+                            ) {
+                                Icon(
+                                    if (timerRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (timerRunning) "إيقاف" else "بدء")
+                            }
                         }
                     }
                 }
 
                 // Instant Stage Switcher
-                Text("تحديث المرحلة الفوري", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RepairStage.entries.forEach { stage ->
-                        FilterChip(
-                            selected = order.stage == stage,
-                            onClick = { onSetStage(stage) },
-                            label = { Text(stage.shortLabel) },
-                            modifier = Modifier.testTag("sheet_stage_${stage.name}")
-                        )
+                if (canUpdateProgress) {
+                    Text("تحديث المرحلة الفوري", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RepairStage.entries.forEach { stage ->
+                            FilterChip(
+                                selected = order.stage == stage,
+                                onClick = { onSetStage(stage) },
+                                label = { Text(stage.shortLabel) },
+                                modifier = Modifier.testTag("sheet_stage_${stage.name}")
+                            )
+                        }
                     }
                 }
 
@@ -540,7 +547,7 @@ fun RepairOrderDetailSheet(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    if (inventoryParts.isNotEmpty()) {
+                    if (inventoryParts.isNotEmpty() && canManageInventory) {
                         FilledTonalButton(
                             onClick = { showInventoryPicker = true },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -791,6 +798,14 @@ fun RepairOrderDetailSheet(
 
                 Button(
                     onClick = {
+                        if (newTaskTitle.isNotBlank()) {
+                            onAddTask(newTaskTitle, newTaskCost.toDoubleOrNull() ?: 0.0)
+                            newTaskTitle = ""
+                            newTaskCost = ""
+                        }
+                        if (hasUnsavedDviChanges) {
+                            onSaveDviAndDamage(draftDviList, draftDamageMarkers)
+                        }
                         onSaveBillingAndDetails(
                             mechanicNotes,
                             laborVal,
@@ -802,10 +817,11 @@ fun RepairOrderDetailSheet(
                             nextServiceText.toIntOrNull() ?: 0,
                             warrantyText.toIntOrNull() ?: 30
                         )
+                        onDismiss()
                     },
                     modifier = Modifier.fillMaxWidth().testTag("save_order_details_btn")
                 ) {
-                    Text("حفظ التقرير والفاتورة")
+                    Text("حفظ التقرير والفاتورة وإغلاق")
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

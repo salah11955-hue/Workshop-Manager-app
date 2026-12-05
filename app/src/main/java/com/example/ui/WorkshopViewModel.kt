@@ -10,9 +10,11 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.InventoryPartEntity
+import com.example.data.local.PermissionsCodec
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
@@ -35,6 +37,7 @@ import com.example.model.SyncScope
 import com.example.model.UserRole
 import com.example.model.VehicleDamageMarker
 import com.example.model.WorkshopBays
+import com.example.model.WorkshopPermission
 import com.example.model.WorkshopSettings
 import com.example.sync.SyncBundleCodec
 import com.example.sync.SyncBundleCodec.toDto
@@ -71,6 +74,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
     private val pendingPreview = MutableStateFlow<com.example.sync.SyncPreviewSummary?>(null)
     private val isBusy = MutableStateFlow(false)
     private val nowTicker = MutableStateFlow(System.currentTimeMillis())
+    private val isSessionUnlocked = MutableStateFlow(false)
+    private val lockErrorMessage = MutableStateFlow<String?>(null)
 
     private val _events = MutableSharedFlow<WorkshopUiEvent>()
     val events = _events.asSharedFlow()
@@ -100,7 +105,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         repository.activeInventoryParts,
         repository.activeServicePackages,
         repository.activeTechnicians,
-        repository.activeExpenses
+        repository.activeExpenses,
+        repository.activeStaffMembers
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         OpsSnapshot(
@@ -109,7 +115,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             parts = arr[2] as List<InventoryPartEntity>,
             packages = arr[3] as List<ServicePackageEntity>,
             technicians = arr[4] as List<TechnicianEntity>,
-            expenses = arr[5] as List<ExpenseEntity>
+            expenses = arr[5] as List<ExpenseEntity>,
+            staffMembers = arr[6] as List<StaffMemberEntity>
         )
     }
 
@@ -131,13 +138,16 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private val authUiFlow = combine(isSessionUnlocked, lockErrorMessage, pendingPreview, isBusy) { unlocked, err, preview, busy ->
+        AuthAndBusySnapshot(unlocked, err, preview, busy)
+    }
+
     val uiState: StateFlow<WorkshopUiState> = combine(
         coreDataFlow,
         opsDataFlow,
         filterFlow,
-        pendingPreview,
-        isBusy
-    ) { core, ops, filters, preview, busy ->
+        authUiFlow
+    ) { core, ops, filters, authState ->
         val workOrders = core.orders.filter { it.orderType == OrderType.REPAIR_ORDER }
         val estimates = core.orders.filter { it.orderType == OrderType.ESTIMATE }
 
@@ -146,6 +156,29 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         val vehicleHistories = buildVehicleHistories(core.orders, core.appointments)
         val reminders = buildMaintenanceReminders(workOrders, core.settings.distanceUnit, core.now)
         val lowStockCount = ops.parts.count { it.quantityOnHand <= it.minStockLevel }
+
+        val activeStaffMember = core.settings.activeStaffUuid
+            .takeIf { it.isNotBlank() }
+            ?.let { uuid -> ops.staffMembers.find { it.syncUuid == uuid } }
+
+        val staffInvalidOrSuspended = core.settings.activeStaffUuid.isNotBlank() &&
+            (activeStaffMember == null || activeStaffMember.isSuspended)
+
+        val lockRequired = core.settings.appLockEnabled &&
+            (core.settings.effectiveAdminPassword.isNotBlank() || ops.staffMembers.isNotEmpty())
+        val isAppLocked = staffInvalidOrSuspended || (lockRequired && !authState.sessionUnlocked)
+
+        val activePermissions: Set<WorkshopPermission> = when {
+            activeStaffMember != null && !activeStaffMember.isSuspended -> {
+                PermissionsCodec.decode(activeStaffMember.permissionsJson)
+                    .toSet()
+                    .ifEmpty { WorkshopPermission.defaultForRole(activeStaffMember.role) }
+            }
+            core.settings.activeStaffUuid.isBlank() -> {
+                WorkshopPermission.defaultForRole(core.settings.activeRole)
+            }
+            else -> emptySet()
+        }
 
         val stats = WorkshopDashboardStats(
             activeRepairsCount = workOrders.count { it.stage.isActiveInBay() },
@@ -172,8 +205,15 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             servicePackages = ops.packages,
             technicians = ops.technicians,
             expenses = ops.expenses,
+            staffMembers = ops.staffMembers,
             syncLogs = core.logs,
             settings = core.settings,
+            activeStaffMember = activeStaffMember,
+            activePermissions = activePermissions,
+            isAppLocked = isAppLocked,
+            lockErrorMessage = authState.lockError ?: if (staffInvalidOrSuspended) {
+                "تم تعليق حساب الموظف مؤقتاً، يرجى تسجيل الدخول بحساب آخر أو الإدارة"
+            } else null,
             stats = stats,
             bayOccupancy = bayOccupancy,
             revenueAnalytics = revenueAnalytics,
@@ -185,9 +225,9 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             repairStageFilter = filters.repairFilter,
             repairOrderTypeFilter = filters.orderTypeFilter,
             vehicleSearchQuery = filters.vehicleQuery,
-            pendingSyncPreview = preview,
+            pendingSyncPreview = authState.preview,
             nowMillis = core.now,
-            isBusy = busy
+            isBusy = authState.busy
         )
     }.stateIn(
         scope = viewModelScope,
@@ -204,8 +244,9 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
 
     fun saveAppointment(appointment: AppointmentEntity) {
         viewModelScope.launch {
-            repository.saveAppointment(appointment)
-            _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ الموعد بنجاح"))
+            runCatching { repository.saveAppointment(appointment) }
+                .onSuccess { _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ الموعد بنجاح")) }
+                .onFailure { _events.emit(WorkshopUiEvent.ShowMessage("تعذر حفظ الموعد: ${it.message ?: "خطأ غير متوقع"}")) }
         }
     }
 
@@ -229,14 +270,19 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         technicianName: String = "الفني المناوب"
     ) {
         viewModelScope.launch {
-            repository.convertAppointmentToRepairOrder(
-                appointment = appointment,
-                bayNumber = bayNumber,
-                technicianName = technicianName,
-                defaultTaxPercent = uiState.value.settings.defaultTaxPercent
-            )
-            repairOrderTypeFilter.value = OrderType.REPAIR_ORDER
-            _events.emit(WorkshopUiEvent.ShowMessage("تم فتح أمر إصلاح لسيارة ${appointment.vehicleMakeModel}"))
+            runCatching {
+                repository.convertAppointmentToRepairOrder(
+                    appointment = appointment,
+                    bayNumber = bayNumber,
+                    technicianName = technicianName,
+                    defaultTaxPercent = uiState.value.settings.defaultTaxPercent
+                )
+            }.onSuccess {
+                repairOrderTypeFilter.value = OrderType.REPAIR_ORDER
+                _events.emit(WorkshopUiEvent.ShowMessage("تم فتح أمر إصلاح لسيارة ${appointment.vehicleMakeModel}"))
+            }.onFailure {
+                _events.emit(WorkshopUiEvent.ShowMessage("تعذر فتح أمر الإصلاح: ${it.message}"))
+            }
         }
     }
 
@@ -247,10 +293,33 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             } else {
                 order
             }
-            repository.saveRepairOrder(withDefaultTax)
-            repairOrderTypeFilter.value = order.orderType
-            val label = if (order.orderType == OrderType.ESTIMATE) "تم إنشاء عرض السعر" else "تم حفظ أمر الإصلاح"
-            _events.emit(WorkshopUiEvent.ShowMessage(label))
+            runCatching { repository.saveRepairOrder(withDefaultTax) }
+                .onSuccess {
+                    repairOrderTypeFilter.value = order.orderType
+                    val label = if (order.orderType == OrderType.ESTIMATE) "تم حفظ عرض السعر بنجاح" else "تم حفظ أمر الإصلاح بنجاح"
+                    _events.emit(WorkshopUiEvent.ShowMessage(label))
+                }
+                .onFailure {
+                    _events.emit(WorkshopUiEvent.ShowMessage("تعذر الحفظ: ${it.message ?: "خطأ في البيانات"}"))
+                }
+        }
+    }
+
+    fun mergeNewRepairIntoExistingOrder(
+        existingOrder: RepairOrderEntity,
+        newDraftOrder: RepairOrderEntity,
+        onMerged: ((Long) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repository.mergeIntoOpenRepairOrder(existingOrder, newDraftOrder)
+            }.onSuccess { mergedId ->
+                repairOrderTypeFilter.value = OrderType.REPAIR_ORDER
+                _events.emit(WorkshopUiEvent.ShowMessage("تمت إضافة الإصلاح إلى الأمر المفتوح (${existingOrder.orderCode})"))
+                onMerged?.invoke(mergedId)
+            }.onFailure {
+                _events.emit(WorkshopUiEvent.ShowMessage("تعذر الدمج مع الأمر السابق: ${it.message}"))
+            }
         }
     }
 
@@ -637,16 +706,139 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Roles & Local PIN
-    fun switchRole(targetRole: UserRole, enteredPin: String = "") {
+    // App Lock, Roles & Staff Permissions Management
+    fun clearLockError() {
+        lockErrorMessage.value = null
+    }
+
+    fun unlockAsAdmin(password: String) {
         viewModelScope.launch {
-            val configuredPin = uiState.value.settings.adminPin
-            if (targetRole == UserRole.ADMIN && configuredPin.isNotBlank() && enteredPin != configuredPin) {
-                _events.emit(WorkshopUiEvent.ShowMessage("رمز PIN للإدارة غير صحيح"))
+            val expected = uiState.value.settings.effectiveAdminPassword
+            if (expected.isNotBlank() && password.trim() != expected) {
+                lockErrorMessage.value = "كلمة مرور الإدارة غير صحيحة"
                 return@launch
             }
-            preferences.updateActiveRole(targetRole)
+            lockErrorMessage.value = null
+            isSessionUnlocked.value = true
+            preferences.updateActiveRole(UserRole.ADMIN, "", "المدير العام")
+            _events.emit(WorkshopUiEvent.ShowMessage("مرحباً بك بصلاحيات المدير العام"))
+        }
+    }
+
+    fun unlockAsStaff(staff: StaffMemberEntity, password: String) {
+        viewModelScope.launch {
+            if (staff.isSuspended) {
+                lockErrorMessage.value = "تم تعليق مهام ${staff.fullName} مؤقتاً من قبل الإدارة"
+                return@launch
+            }
+            if (staff.password.isNotBlank() && password.trim() != staff.password) {
+                lockErrorMessage.value = "كلمة مرور الموظف غير صحيحة"
+                return@launch
+            }
+            lockErrorMessage.value = null
+            isSessionUnlocked.value = true
+            preferences.updateActiveRole(staff.role, staff.syncUuid, staff.fullName)
+            _events.emit(WorkshopUiEvent.ShowMessage("تم الدخول: ${staff.fullName} (${staff.role.arabicLabel})"))
+        }
+    }
+
+    fun lockAppNow() {
+        viewModelScope.launch {
+            if (!uiState.value.settings.appLockEnabled && uiState.value.staffMembers.isEmpty()) {
+                _events.emit(WorkshopUiEvent.ShowMessage("فعّل كلمة مرور التطبيق أولاً لقفل الشاشة"))
+                return@launch
+            }
+            lockErrorMessage.value = null
+            isSessionUnlocked.value = false
+        }
+    }
+
+    fun saveAppLockSettings(enabled: Boolean, newPassword: String) {
+        viewModelScope.launch {
+            val clean = newPassword.trim()
+            if (enabled && clean.isBlank() && uiState.value.settings.effectiveAdminPassword.isBlank()) {
+                _events.emit(WorkshopUiEvent.ShowMessage("يرجى إدخال كلمة مرور قبل تفعيل القفل"))
+                return@launch
+            }
+            val finalPass = clean.ifBlank { uiState.value.settings.effectiveAdminPassword }
+            preferences.updateAppLock(enabled, finalPass)
+            if (enabled) isSessionUnlocked.value = true
+            _events.emit(
+                WorkshopUiEvent.ShowMessage(
+                    if (enabled) "تم تفعيل وحفظ كلمة مرور التطبيق" else "تم إيقاف قفل الدخول"
+                )
+            )
+        }
+    }
+
+    fun saveStaffMember(staff: StaffMemberEntity) {
+        viewModelScope.launch {
+            runCatching { repository.saveStaffMember(staff) }
+                .onSuccess {
+                    _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ بيانات الموظف «${staff.fullName}» وصلاحياته"))
+                }
+                .onFailure {
+                    _events.emit(WorkshopUiEvent.ShowMessage("تعذر حفظ بيانات الموظف: ${it.message}"))
+                }
+        }
+    }
+
+    fun updateStaffPassword(staffId: Long, newPassword: String) {
+        viewModelScope.launch {
+            runCatching { repository.updateStaffPassword(staffId, newPassword) }
+                .onSuccess { _events.emit(WorkshopUiEvent.ShowMessage("تم تحديث كلمة مرور الموظف")) }
+                .onFailure { _events.emit(WorkshopUiEvent.ShowMessage("تعذر تحديث كلمة المرور: ${it.message}")) }
+        }
+    }
+
+    fun setStaffSuspended(staffId: Long, suspended: Boolean) {
+        viewModelScope.launch {
+            runCatching { repository.setStaffSuspended(staffId, suspended) }
+                .onSuccess {
+                    _events.emit(
+                        WorkshopUiEvent.ShowMessage(
+                            if (suspended) "تم تعليق مهام الموظف مؤقتاً" else "تم إعادة تفعيل مهام الموظف"
+                        )
+                    )
+                }
+                .onFailure {
+                    _events.emit(WorkshopUiEvent.ShowMessage("تعذر تحديث حالة الموظف: ${it.message}"))
+                }
+        }
+    }
+
+    fun deleteStaffMember(staffId: Long) {
+        viewModelScope.launch {
+            runCatching { repository.deleteStaffMember(staffId) }
+                .onSuccess { _events.emit(WorkshopUiEvent.ShowMessage("تم حذف حساب الموظف")) }
+                .onFailure { _events.emit(WorkshopUiEvent.ShowMessage("تعذر حذف الموظف: ${it.message}")) }
+        }
+    }
+
+    fun switchRole(targetRole: UserRole, enteredPin: String = "") {
+        viewModelScope.launch {
+            val configuredPin = uiState.value.settings.effectiveAdminPassword
+            if (targetRole == UserRole.ADMIN && configuredPin.isNotBlank() && enteredPin.trim() != configuredPin) {
+                _events.emit(WorkshopUiEvent.ShowMessage("كلمة مرور الإدارة غير صحيحة"))
+                return@launch
+            }
+            preferences.updateActiveRole(targetRole, "", "")
             _events.emit(WorkshopUiEvent.ShowMessage("تم التبديل إلى: ${targetRole.arabicLabel}"))
+        }
+    }
+
+    fun switchToStaffProfile(staff: StaffMemberEntity, enteredPassword: String = "") {
+        viewModelScope.launch {
+            if (staff.isSuspended) {
+                _events.emit(WorkshopUiEvent.ShowMessage("حساب الموظف معلّق مؤقتاً"))
+                return@launch
+            }
+            if (staff.password.isNotBlank() && enteredPassword.trim() != staff.password) {
+                _events.emit(WorkshopUiEvent.ShowMessage("كلمة مرور الموظف غير صحيحة"))
+                return@launch
+            }
+            preferences.updateActiveRole(staff.role, staff.syncUuid, staff.fullName)
+            _events.emit(WorkshopUiEvent.ShowMessage("تم التبديل للموظف: ${staff.fullName}"))
         }
     }
 
@@ -655,7 +847,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             preferences.updateAdminPin(newPin)
             _events.emit(
                 WorkshopUiEvent.ShowMessage(
-                    if (newPin.isBlank()) "تم إلغاء قفل رمز PIN" else "تم حفظ رمز PIN للإدارة"
+                    if (newPin.isBlank()) "تم إلغاء كلمة مرور الإدارة" else "تم حفظ كلمة مرور الإدارة"
                 )
             )
         }
@@ -684,7 +876,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
             inventoryParts = if (scope == SyncScope.FULL) repository.getAllInventoryPartsForSync().map { it.toDto() } else emptyList(),
             servicePackages = if (scope == SyncScope.FULL) repository.getAllServicePackagesForSync().map { it.toDto() } else emptyList(),
             technicians = if (scope == SyncScope.FULL) repository.getAllTechniciansForSync().map { it.toDto() } else emptyList(),
-            expenses = if (scope == SyncScope.FULL) repository.getAllExpensesForSync().map { it.toDto() } else emptyList()
+            expenses = if (scope == SyncScope.FULL) repository.getAllExpensesForSync().map { it.toDto() } else emptyList(),
+            staffMembers = if (scope == SyncScope.FULL) repository.getAllStaffForSync().map { it.toDto() } else emptyList()
         )
     }
 
@@ -838,10 +1031,11 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                                 inventoryParts = bundle.inventoryParts.map { it.toEntity() },
                                 servicePackages = bundle.servicePackages.map { it.toEntity() },
                                 technicians = bundle.technicians.map { it.toEntity() },
-                                expenses = bundle.expenses.map { it.toEntity() }
+                                expenses = bundle.expenses.map { it.toEntity() },
+                                staffMembers = bundle.staffMembers.map { it.toEntity() }
                             )
                             appliedCount = bundle.appointments.size + bundle.repairOrders.size +
-                                bundle.customers.size + bundle.inventoryParts.size
+                                bundle.customers.size + bundle.inventoryParts.size + bundle.staffMembers.size
                         }
                         SyncMergeMode.SMART_LATEST_WINS -> {
                             val localAppts = repository.getAllAppointmentsForSync().associateBy { it.syncUuid }
@@ -877,6 +1071,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                             bundle.servicePackages.forEach { repository.upsertServicePackageBySyncUuid(it.toEntity()) }
                             bundle.technicians.forEach { repository.upsertTechnicianBySyncUuid(it.toEntity()) }
                             bundle.expenses.forEach { repository.upsertExpenseBySyncUuid(it.toEntity()) }
+                            bundle.staffMembers.forEach { repository.upsertStaffBySyncUuid(it.toEntity()) }
                         }
                     }
                 }
@@ -1105,7 +1300,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         val parts: List<InventoryPartEntity>,
         val packages: List<ServicePackageEntity>,
         val technicians: List<TechnicianEntity>,
-        val expenses: List<ExpenseEntity>
+        val expenses: List<ExpenseEntity>,
+        val staffMembers: List<StaffMemberEntity>
     )
 
     private data class FilterSnapshot(
@@ -1115,5 +1311,12 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         val repairFilter: RepairStage?,
         val orderTypeFilter: OrderType,
         val vehicleQuery: String
+    )
+
+    private data class AuthAndBusySnapshot(
+        val sessionUnlocked: Boolean,
+        val lockError: String?,
+        val preview: com.example.sync.SyncPreviewSummary?,
+        val busy: Boolean
     )
 }

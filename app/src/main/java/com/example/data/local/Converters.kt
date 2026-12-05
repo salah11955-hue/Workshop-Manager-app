@@ -12,7 +12,9 @@ import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
 import com.example.model.ServicePackageItemDto
 import com.example.model.SyncDirection
+import com.example.model.UserRole
 import com.example.model.VehicleDamageMarker
+import com.example.model.WorkshopPermission
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -66,6 +68,13 @@ class Converters {
     @TypeConverter
     fun toSyncDirection(value: String): SyncDirection =
         runCatching { SyncDirection.valueOf(value) }.getOrDefault(SyncDirection.EXPORT)
+
+    @TypeConverter
+    fun fromUserRole(value: UserRole): String = value.name
+
+    @TypeConverter
+    fun toUserRole(value: String): UserRole =
+        runCatching { UserRole.valueOf(value) }.getOrDefault(UserRole.TECHNICIAN)
 }
 
 private object SharedMoshi {
@@ -140,6 +149,20 @@ object PackageItemsCodec {
     }
 
     fun encode(items: List<ServicePackageItemDto>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object PermissionsCodec {
+    private val listType = Types.newParameterizedType(List::class.java, WorkshopPermission::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<WorkshopPermission>>(listType).lenient()
+
+    fun decode(json: String): List<WorkshopPermission> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<WorkshopPermission>): String {
         return runCatching { adapter.toJson(items) }.getOrDefault("[]")
     }
 }

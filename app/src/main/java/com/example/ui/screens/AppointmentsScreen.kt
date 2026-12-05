@@ -109,6 +109,11 @@ fun AppointmentsScreen(
         }
     }
 
+    val canManageAppointments = uiState.hasPermission(com.example.model.WorkshopPermission.MANAGE_APPOINTMENTS)
+    val canCreateRepairs = uiState.hasPermission(com.example.model.WorkshopPermission.CREATE_EDIT_REPAIRS)
+    val canDelete = uiState.hasPermission(com.example.model.WorkshopPermission.DELETE_RECORDS)
+    val showFinancials = uiState.hasPermission(com.example.model.WorkshopPermission.VIEW_FINANCIALS_INVOICES)
+
     Column(modifier = modifier.fillMaxSize()) {
         // Search & Filter Bar
         Column(
@@ -182,8 +187,8 @@ fun AppointmentsScreen(
                 EmptyWorkshopState(
                     title = stringResource(R.string.empty_appointments_title),
                     description = stringResource(R.string.empty_appointments_desc),
-                    primaryActionLabel = stringResource(R.string.action_new_appointment),
-                    onPrimaryAction = onNewAppointment,
+                    primaryActionLabel = if (canManageAppointments) stringResource(R.string.action_new_appointment) else null,
+                    onPrimaryAction = if (canManageAppointments) onNewAppointment else null,
                     icon = Icons.Rounded.CalendarMonth
                 )
             }
@@ -197,6 +202,10 @@ fun AppointmentsScreen(
                     AppointmentCard(
                         appointment = appointment,
                         currency = uiState.settings.currencyLabel,
+                        canEdit = canManageAppointments,
+                        canDelete = canDelete,
+                        canConvert = canCreateRepairs,
+                        showFinancials = showFinancials,
                         onEdit = { onEditAppointment(appointment) },
                         onUpdateStatus = { onUpdateStatus(appointment, it) },
                         onConvertToRepair = { onConvertToRepair(appointment) },
@@ -212,6 +221,10 @@ fun AppointmentsScreen(
 private fun AppointmentCard(
     appointment: AppointmentEntity,
     currency: String,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    canConvert: Boolean,
+    showFinancials: Boolean,
     onEdit: () -> Unit,
     onUpdateStatus: (AppointmentStatus) -> Unit,
     onConvertToRepair: () -> Unit,
@@ -239,12 +252,12 @@ private fun AppointmentCard(
             ) {
                 Box {
                     Surface(
-                        onClick = { showStatusMenu = true },
+                        onClick = { if (canEdit) showStatusMenu = true },
                         shape = MaterialTheme.shapes.small,
                         color = androidx.compose.ui.graphics.Color.Transparent
                     ) {
                         StatusBadgePill(
-                            label = "${appointment.status.arabicLabel} ▾",
+                            label = if (canEdit) "${appointment.status.arabicLabel} ▾" else appointment.status.arabicLabel,
                             fgColor = fg,
                             bgColor = bg
                         )
@@ -338,7 +351,7 @@ private fun AppointmentCard(
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
-                        if (appointment.estimatedCost > 0) {
+                        if (showFinancials && appointment.estimatedCost > 0) {
                             Text(
                                 text = "تقديري: ${ArabicFormatters.formatCurrency(appointment.estimatedCost, currency)}",
                                 style = MaterialTheme.typography.labelMedium,
@@ -366,29 +379,34 @@ private fun AppointmentCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("edit_appt_${appointment.id}")
-                    ) {
-                        Icon(
-                            Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.cd_edit),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    if (canEdit) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_appt_${appointment.id}")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = stringResource(R.string.cd_edit),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("delete_appt_${appointment.id}")
-                    ) {
-                        Icon(
-                            Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.cd_delete),
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_appt_${appointment.id}")
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.cd_delete),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
 
-                if (appointment.status != AppointmentStatus.IN_SERVICE &&
+                if (canConvert &&
+                    appointment.status != AppointmentStatus.IN_SERVICE &&
                     appointment.status != AppointmentStatus.COMPLETED &&
                     appointment.status != AppointmentStatus.CANCELLED
                 ) {

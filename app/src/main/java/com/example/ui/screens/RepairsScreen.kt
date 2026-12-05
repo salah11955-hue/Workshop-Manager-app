@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -96,8 +97,9 @@ import com.example.model.OrderType
 import com.example.model.PhotoPhase
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
-import com.example.model.UserRole
 import com.example.model.WorkshopBays
+import com.example.model.WorkshopOrderMatcher
+import com.example.model.WorkshopPermission
 import com.example.ui.WorkshopUiState
 import com.example.ui.components.EmptyWorkshopState
 import com.example.ui.components.LicensePlateBadge
@@ -107,6 +109,8 @@ import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.paymentStatusColors
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RacingOrange
+import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.StatusBlue
 import com.example.ui.theme.StatusBlueBg
 import com.example.ui.theme.StatusEmerald
@@ -152,7 +156,9 @@ fun RepairsScreen(
             matchesStage && matchesQuery
         }
     }
-    val showFinancials = uiState.settings.activeRole != UserRole.TECHNICIAN
+    val showFinancials = uiState.hasPermission(WorkshopPermission.VIEW_FINANCIALS_INVOICES)
+    val canCreateRepairs = uiState.hasPermission(WorkshopPermission.CREATE_EDIT_REPAIRS)
+    val canUpdateProgress = uiState.hasPermission(WorkshopPermission.UPDATE_REPAIR_PROGRESS)
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -242,8 +248,8 @@ fun RepairsScreen(
                 EmptyWorkshopState(
                     title = if (activeType == OrderType.ESTIMATE) "لا توجد عروض أسعار مفتوحة" else stringResource(R.string.empty_repairs_title),
                     description = if (activeType == OrderType.ESTIMATE) "أنشئ عرض سعر / كشف مبدئي للعميل وحوّله لأمر إصلاح بعد الموافقة" else stringResource(R.string.empty_repairs_desc),
-                    primaryActionLabel = if (activeType == OrderType.ESTIMATE) "إنشاء عرض سعر" else stringResource(R.string.action_new_repair),
-                    onPrimaryAction = onNewRepairOrder,
+                    primaryActionLabel = if (!canCreateRepairs) null else if (activeType == OrderType.ESTIMATE) "إنشاء عرض سعر" else stringResource(R.string.action_new_repair),
+                    onPrimaryAction = if (canCreateRepairs) onNewRepairOrder else null,
                     icon = Icons.Rounded.Build
                 )
             }
@@ -258,6 +264,8 @@ fun RepairsScreen(
                         order = order,
                         currency = uiState.settings.currencyLabel,
                         showFinancials = showFinancials,
+                        canCreateRepairs = canCreateRepairs,
+                        canAdvanceStage = canUpdateProgress,
                         nowMillis = uiState.nowMillis,
                         onClick = { onSelectOrder(order) },
                         onAdvance = { onAdvanceStage(order) },
@@ -275,6 +283,8 @@ private fun RepairOrderCard(
     order: RepairOrderEntity,
     currency: String,
     showFinancials: Boolean,
+    canCreateRepairs: Boolean,
+    canAdvanceStage: Boolean,
     nowMillis: Long,
     onClick: () -> Unit,
     onAdvance: () -> Unit,
@@ -432,24 +442,28 @@ private fun RepairOrderCard(
                         Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share_customer_status), tint = MaterialTheme.colorScheme.secondary)
                     }
                     if (order.orderType == OrderType.ESTIMATE) {
-                        FilledTonalButton(
-                            onClick = onConvertEstimate,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("convert_estimate_${order.id}")
-                        ) {
-                            Text("اعتماد كأمر", style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                        if (canCreateRepairs) {
+                            FilledTonalButton(
+                                onClick = onConvertEstimate,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("convert_estimate_${order.id}")
+                            ) {
+                                Text("اعتماد كأمر", style = MaterialTheme.typography.labelLarge)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
                         }
                     } else if (nextStage != null) {
-                        FilledTonalButton(
-                            onClick = onAdvance,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("advance_repair_${order.id}")
-                        ) {
-                            Text(nextStage.shortLabel, style = MaterialTheme.typography.labelLarge)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                        if (canAdvanceStage) {
+                            FilledTonalButton(
+                                onClick = onAdvance,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("advance_repair_${order.id}")
+                            ) {
+                                Text(nextStage.shortLabel, style = MaterialTheme.typography.labelLarge)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
                         }
                     } else {
                         Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
@@ -476,8 +490,10 @@ fun CreateRepairOrderDialog(
     customers: List<CustomerEntity> = emptyList(),
     vehicles: List<VehicleEntity> = emptyList(),
     technicians: List<TechnicianEntity> = emptyList(),
+    existingOrders: List<RepairOrderEntity> = emptyList(),
     onDismiss: () -> Unit,
-    onSave: (RepairOrderEntity) -> Unit
+    onSave: (RepairOrderEntity) -> Unit,
+    onMergeIntoExisting: (RepairOrderEntity, RepairOrderEntity) -> Unit = { _, _ -> }
 ) {
     var orderType by rememberSaveable { mutableStateOf(initialOrderType) }
     var customerName by rememberSaveable { mutableStateOf("") }
@@ -497,12 +513,30 @@ fun CreateRepairOrderDialog(
     var replacingPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
     var previewPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDraftForConflict by remember { mutableStateOf<RepairOrderEntity?>(null) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val draftPhotos = remember(draftPhotosJson) { PhotoItemsCodec.decode(draftPhotosJson) }
     val previewPhoto = remember(draftPhotos, previewPhotoId) { draftPhotos.find { it.id == previewPhotoId } }
     val decodedVin = remember(vinNumber) { VinDecoder.decode(vinNumber) }
+    val matchingOpenOrder = remember(
+        existingOrders,
+        orderType,
+        plateNumber,
+        vinNumber,
+        customerPhone,
+        vehicleMakeModel
+    ) {
+        if (orderType != OrderType.REPAIR_ORDER) null
+        else WorkshopOrderMatcher.findOpenOrderForVehicle(
+            orders = existingOrders,
+            plateNumber = plateNumber,
+            vinNumber = vinNumber,
+            customerPhone = customerPhone,
+            vehicleMakeModel = vehicleMakeModel
+        )
+    }
 
     val addPhotosLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
@@ -673,6 +707,40 @@ fun CreateRepairOrderDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                matchingOpenOrder?.let { existing ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StatusAmberBg,
+                        border = BorderStroke(1.dp, StatusAmber),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_order_inline_warning")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Color(0xFF92400E), modifier = Modifier.size(18.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "تنبيه: لهذه السيارة أمر إصلاح مفتوح (${existing.orderCode})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF92400E)
+                                )
+                                Text(
+                                    text = "المرحلة: ${existing.stage.arabicLabel} • ${existing.issueSummary}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF0F172A),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Text("موقع العمل (الرافعة):", style = MaterialTheme.typography.labelMedium)
@@ -859,27 +927,30 @@ fun CreateRepairOrderDialog(
                     }
                     val km = mileageText.toIntOrNull() ?: 0
                     val intakeFuelNote = if (fuelLevelLabel.isNotBlank()) "مستوى الوقود عند الاستلام: $fuelLevelLabel" else ""
-                    onSave(
-                        RepairOrderEntity(
-                            orderCode = "",
-                            orderType = orderType,
-                            customerName = customerName.trim(),
-                            customerPhone = customerPhone.trim(),
-                            vehicleMakeModel = vehicleMakeModel.trim(),
-                            plateNumber = plateNumber.trim(),
-                            vinNumber = vinNumber.trim().uppercase(),
-                            mileageKm = km,
-                            nextServiceKm = if (km > 0) km + distanceUnit.defaultServiceInterval else 0,
-                            bayNumber = bayNumber,
-                            technicianName = technicianName.trim(),
-                            stage = if (orderType == OrderType.ESTIMATE) RepairStage.DIAGNOSIS else RepairStage.INTAKE,
-                            priority = if (isUrgent) RepairPriority.URGENT else RepairPriority.NORMAL,
-                            issueSummary = issueSummary.trim(),
-                            mechanicNotes = intakeFuelNote,
-                            photosJson = draftPhotosJson,
-                            laborCost = laborCost.toDoubleOrNull() ?: 0.0
-                        )
+                    val draftOrder = RepairOrderEntity(
+                        orderCode = "",
+                        orderType = orderType,
+                        customerName = customerName.trim(),
+                        customerPhone = customerPhone.trim(),
+                        vehicleMakeModel = vehicleMakeModel.trim(),
+                        plateNumber = plateNumber.trim(),
+                        vinNumber = vinNumber.trim().uppercase(),
+                        mileageKm = km,
+                        nextServiceKm = if (km > 0) km + distanceUnit.defaultServiceInterval else 0,
+                        bayNumber = bayNumber,
+                        technicianName = technicianName.trim(),
+                        stage = if (orderType == OrderType.ESTIMATE) RepairStage.DIAGNOSIS else RepairStage.INTAKE,
+                        priority = if (isUrgent) RepairPriority.URGENT else RepairPriority.NORMAL,
+                        issueSummary = issueSummary.trim(),
+                        mechanicNotes = intakeFuelNote,
+                        photosJson = draftPhotosJson,
+                        laborCost = laborCost.toDoubleOrNull() ?: 0.0
                     )
+                    if (orderType == OrderType.REPAIR_ORDER && matchingOpenOrder != null) {
+                        pendingDraftForConflict = draftOrder
+                    } else {
+                        onSave(draftOrder)
+                    }
                 },
                 modifier = Modifier.testTag("save_new_repair_btn")
             ) {
@@ -888,6 +959,84 @@ fun CreateRepairOrderDialog(
         },
         dismissButton = { TextButton(onClick = cleanupAndDismiss) { Text("إلغاء") } }
     )
+
+    val conflictExisting = matchingOpenOrder
+    val pendingDraft = pendingDraftForConflict
+    if (conflictExisting != null && pendingDraft != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDraftForConflict = null },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = StatusAmber)
+                    Text("تنبيه: يوجد أمر إصلاح مفتوح للسيارة", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "السيارة «${conflictExisting.vehicleMakeModel}» لديها أمر إصلاح مفتوح حالياً قبل التسليم:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StatusAmberBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "${conflictExisting.orderCode} • ${conflictExisting.stage.arabicLabel}",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF92400E)
+                            )
+                            Text(
+                                text = conflictExisting.issueSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF0F172A)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "هل تريد إضافة هذا الإصلاح إلى الأمر السابق أم فتح أمر إصلاح جديد مستقل؟",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            pendingDraftForConflict = null
+                            onMergeIntoExisting(conflictExisting, pendingDraft)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("conflict_merge_existing_btn")
+                    ) {
+                        Text("إضافة للأمر السابق (${conflictExisting.orderCode})")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                pendingDraftForConflict = null
+                                onSave(pendingDraft)
+                            },
+                            modifier = Modifier.weight(1f).testTag("conflict_create_new_btn")
+                        ) {
+                            Text("فتح أمر جديد مستقل")
+                        }
+                        TextButton(
+                            onClick = { pendingDraftForConflict = null },
+                            modifier = Modifier.weight(0.6f)
+                        ) {
+                            Text("تراجع")
+                        }
+                    }
+                }
+            }
+        )
+    }
 
     previewPhoto?.let { photo ->
         Dialog(onDismissRequest = { previewPhotoId = null }) {

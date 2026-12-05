@@ -77,13 +77,15 @@ interface RepairOrderDao {
         servicePackages: List<ServicePackageEntity>,
         technicians: List<TechnicianEntity>,
         expenses: List<ExpenseEntity>,
+        staffMembers: List<StaffMemberEntity>,
         appointmentDao: AppointmentDao,
         customerDao: CustomerDao,
         vehicleDao: VehicleDao,
         inventoryPartDao: InventoryPartDao,
         servicePackageDao: ServicePackageDao,
         technicianDao: TechnicianDao,
-        expenseDao: ExpenseDao
+        expenseDao: ExpenseDao,
+        staffMemberDao: StaffMemberDao
     ) {
         appointmentDao.deleteAllHard()
         deleteAllHard()
@@ -93,6 +95,7 @@ interface RepairOrderDao {
         servicePackageDao.deleteAllHard()
         technicianDao.deleteAllHard()
         expenseDao.deleteAllHard()
+        staffMemberDao.deleteAllHard()
 
         if (appointments.isNotEmpty()) appointmentDao.insertAll(appointments)
         if (repairOrders.isNotEmpty()) insertAll(repairOrders)
@@ -102,6 +105,7 @@ interface RepairOrderDao {
         if (servicePackages.isNotEmpty()) servicePackageDao.insertAll(servicePackages)
         if (technicians.isNotEmpty()) technicianDao.insertAll(technicians)
         if (expenses.isNotEmpty()) expenseDao.insertAll(expenses)
+        if (staffMembers.isNotEmpty()) staffMemberDao.insertAll(staffMembers)
     }
 }
 
@@ -270,6 +274,39 @@ interface ExpenseDao {
     suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM expenses")
+    suspend fun deleteAllHard()
+}
+
+@Dao
+interface StaffMemberDao {
+    @Query("SELECT * FROM staff_members WHERE isDeleted = 0 ORDER BY createdAt DESC")
+    fun observeActiveStaff(): Flow<List<StaffMemberEntity>>
+
+    @Query("SELECT * FROM staff_members")
+    suspend fun getAllIncludingDeleted(): List<StaffMemberEntity>
+
+    @Query("SELECT * FROM staff_members WHERE syncUuid = :uuid LIMIT 1")
+    suspend fun getBySyncUuid(uuid: String): StaffMemberEntity?
+
+    @Query("SELECT * FROM staff_members WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): StaffMemberEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(entity: StaffMemberEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<StaffMemberEntity>)
+
+    @Query("UPDATE staff_members SET isSuspended = :suspended, updatedAt = :now WHERE id = :id")
+    suspend fun setSuspended(id: Long, suspended: Boolean, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE staff_members SET password = :newPassword, updatedAt = :now WHERE id = :id")
+    suspend fun updatePassword(id: Long, newPassword: String, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE staff_members SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDeleteById(id: Long, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM staff_members")
     suspend fun deleteAllHard()
 }
 

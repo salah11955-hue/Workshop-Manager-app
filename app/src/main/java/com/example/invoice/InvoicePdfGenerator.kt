@@ -56,7 +56,7 @@ object InvoicePdfGenerator {
         )
 
         val rawLogoBitmap = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_mark_1796343012963)
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_1796499975335)
         }.getOrNull()
 
         val document = PdfDocument()
@@ -457,7 +457,7 @@ object InvoicePdfGenerator {
         val dviItems = com.example.data.local.DviItemsCodec.decode(order.dviJson)
         val damageMarkers = com.example.data.local.DamageMarkersCodec.decode(order.damageMarkersJson)
         val rawLogoBitmap = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_mark_1796343012963)
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_1796499975335)
         }.getOrNull()
 
         val document = PdfDocument()

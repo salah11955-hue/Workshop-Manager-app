@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -61,7 +62,7 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.model.AppointmentStatus
 import com.example.model.OrderType
-import com.example.model.UserRole
+import com.example.model.WorkshopPermission
 import com.example.ui.MaintenanceReminderItem
 import com.example.ui.WorkshopTab
 import com.example.ui.WorkshopUiState
@@ -106,7 +107,11 @@ fun DashboardScreen(
     val upcomingAppointments = uiState.appointments
         .filter { it.status == AppointmentStatus.CONFIRMED || it.status == AppointmentStatus.ARRIVED }
         .take(4)
-    val isAdmin = uiState.settings.activeRole == UserRole.ADMIN
+    val canCreateRepairs = uiState.hasPermission(WorkshopPermission.CREATE_EDIT_REPAIRS)
+    val canManageAppointments = uiState.hasPermission(WorkshopPermission.MANAGE_APPOINTMENTS)
+    val canManageExpenses = uiState.hasPermission(WorkshopPermission.MANAGE_EXPENSES_PROFITS)
+    val canSync = uiState.hasPermission(WorkshopPermission.MANAGE_BACKUP_SYNC)
+    val canAdvanceStages = uiState.hasPermission(WorkshopPermission.UPDATE_REPAIR_PROGRESS)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -118,7 +123,7 @@ fun DashboardScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(195.dp)
+                    .height(206.dp)
                     .clip(MaterialTheme.shapes.large)
             ) {
                 Image(
@@ -146,7 +151,7 @@ fun DashboardScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,65 +177,94 @@ fun DashboardScreen(
                                 ) {
                                     Icon(Icons.Rounded.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                     Text(
-                                        text = uiState.settings.activeRole.arabicLabel.substringBefore(" "),
+                                        text = uiState.activeDisplayName,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = uiState.settings.workshopName,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${uiState.stats.activeRepairsCount} سيارة بالورشة • ${uiState.stats.openEstimatesCount} عروض أسعار • ${uiState.stats.readyForPickupCount} جاهزة",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                border = BorderStroke(1.8.dp, RacingOrange),
+                                color = NavyDeep,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_workshop_logo_1796499975335),
+                                    contentDescription = stringResource(R.string.cd_workshop_logo),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = uiState.settings.workshopName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${uiState.stats.activeRepairsCount} سيارة بالورشة • ${uiState.stats.openEstimatesCount} عروض أسعار • ${uiState.stats.readyForPickupCount} جاهزة",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.88f)
+                                )
+                            }
+                        }
                     }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = onOpenNewRepair,
-                            colors = ButtonDefaults.buttonColors(containerColor = RacingOrange, contentColor = Color.White),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("hero_new_repair_btn")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("أمر / كشف", style = MaterialTheme.typography.labelLarge)
+                        if (canCreateRepairs) {
+                            Button(
+                                onClick = onOpenNewRepair,
+                                colors = ButtonDefaults.buttonColors(containerColor = RacingOrange, contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("hero_new_repair_btn")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("أمر / كشف", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                        FilledTonalButton(
-                            onClick = onOpenNewAppointment,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.20f),
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("hero_new_appt_btn")
-                        ) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("موعد", style = MaterialTheme.typography.labelLarge)
+                        if (canManageAppointments) {
+                            FilledTonalButton(
+                                onClick = onOpenNewAppointment,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.20f),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("hero_new_appt_btn")
+                            ) {
+                                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("موعد", style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                        FilledTonalButton(
-                            onClick = onQuickShareSync,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color.White.copy(alpha = 0.20f),
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("hero_quick_sync_btn")
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share_sync), modifier = Modifier.size(18.dp))
+                        if (canSync) {
+                            FilledTonalButton(
+                                onClick = onQuickShareSync,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color.White.copy(alpha = 0.20f),
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("hero_quick_sync_btn")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share_sync), modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -316,7 +350,7 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (isAdmin) {
+                            if (canManageExpenses) {
                                 Text(
                                     text = "صافي الشهر: ${ArabicFormatters.formatCurrency(uiState.revenueAnalytics.monthNetProfit, uiState.settings.currencyLabel)}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -405,8 +439,8 @@ fun DashboardScreen(
                     description = "يمكنك إضافة موعد أو أمر إصلاح جديد، أو تحميل بيانات ورشة هونداي وفورد التجريبية الشاملة.",
                     primaryActionLabel = stringResource(R.string.action_load_demo),
                     onPrimaryAction = onLoadDemoData,
-                    secondaryActionLabel = stringResource(R.string.action_new_repair),
-                    onSecondaryAction = onOpenNewRepair
+                    secondaryActionLabel = if (canCreateRepairs) stringResource(R.string.action_new_repair) else null,
+                    onSecondaryAction = if (canCreateRepairs) onOpenNewRepair else null
                 )
             }
         }
@@ -423,6 +457,7 @@ fun DashboardScreen(
                 LiveRepairSnapshotCard(
                     order = order,
                     nowMillis = uiState.nowMillis,
+                    canAdvance = canAdvanceStages,
                     onOpen = { onOpenRepairDetail(order) },
                     onAdvance = { onAdvanceRepairStage(order) }
                 )
@@ -440,6 +475,7 @@ fun DashboardScreen(
             items(upcomingAppointments, key = { "dash_appt_${it.id}" }) { appt ->
                 DashboardAppointmentCard(
                     appointment = appt,
+                    canConvert = canCreateRepairs,
                     onConvertToRepair = { onConvertAppointment(appt) },
                     onOpenAppointments = { onNavigateTab(WorkshopTab.APPOINTMENTS) }
                 )
@@ -464,6 +500,7 @@ private fun SectionHeaderRow(title: String, actionText: String, onAction: () -> 
 private fun LiveRepairSnapshotCard(
     order: RepairOrderEntity,
     nowMillis: Long,
+    canAdvance: Boolean,
     onOpen: () -> Unit,
     onAdvance: () -> Unit
 ) {
@@ -520,7 +557,7 @@ private fun LiveRepairSnapshotCard(
                     Icon(Icons.Rounded.HourglassTop, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                     Text("في المرحلة ${ArabicFormatters.formatRelativeElapsed(order.stageUpdatedAt, nowMillis)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (nextStage != null) {
+                if (canAdvance && nextStage != null) {
                     FilledTonalButton(
                         onClick = onAdvance,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -539,6 +576,7 @@ private fun LiveRepairSnapshotCard(
 @Composable
 private fun DashboardAppointmentCard(
     appointment: AppointmentEntity,
+    canConvert: Boolean,
     onConvertToRepair: () -> Unit,
     onOpenAppointments: () -> Unit
 ) {
@@ -569,15 +607,17 @@ private fun DashboardAppointmentCard(
                 Text("${appointment.vehicleMakeModel} — ${appointment.customerName}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(appointment.serviceType, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(
-                onClick = onConvertToRepair,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("dash_convert_appt_${appointment.id}")
-            ) {
-                Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("استلام", style = MaterialTheme.typography.labelMedium)
+            if (canConvert) {
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = onConvertToRepair,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("dash_convert_appt_${appointment.id}")
+                ) {
+                    Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("استلام", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

@@ -9,16 +9,23 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.InventoryPartEntity
+import com.example.data.local.PermissionsCodec
 import com.example.data.local.RepairOrderEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.repository.WorkshopRepository
 import com.example.invoice.InvoicePdfGenerator
 import com.example.model.OrderType
+import com.example.model.RepairPriority
+import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
+import com.example.model.UserRole
+import com.example.model.WorkshopPermission
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -163,4 +170,106 @@ class ExampleRobolectricTest {
       db.close()
     }
   }
+
+  @Test
+  fun `repository manages staff permissions password suspend delete`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+      val staffId = repo.saveStaffMember(
+        StaffMemberEntity(
+          fullName = "سامي القحطاني",
+          phone = "0551112233",
+          role = UserRole.INVENTORY_MANAGER,
+          password = "1122",
+          permissionsJson = PermissionsCodec.encode(
+            listOf(WorkshopPermission.MANAGE_INVENTORY, WorkshopPermission.VIEW_FINANCIALS_INVOICES)
+          )
+        )
+      )
+
+      var staffList = repo.activeStaffMembers.first()
+      assertEquals(1, staffList.size)
+      assertEquals("سامي القحطاني", staffList.first().fullName)
+      assertEquals(UserRole.INVENTORY_MANAGER, staffList.first().role)
+      assertFalse(staffList.first().isSuspended)
+
+      repo.updateStaffPassword(staffId, "9988")
+      repo.setStaffSuspended(staffId, true)
+      staffList = repo.activeStaffMembers.first()
+      assertEquals("9988", staffList.first().password)
+      assertTrue(staffList.first().isSuspended)
+
+      repo.setStaffSuspended(staffId, false)
+      assertFalse(repo.activeStaffMembers.first().first().isSuspended)
+
+      repo.deleteStaffMember(staffId)
+      assertTrue(repo.activeStaffMembers.first().isEmpty())
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `repository mergeIntoOpenRepairOrder appends work tasks labor and keeps order code`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+      val existingId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "WO-777",
+          customerName = "سلطان الحربي",
+          customerPhone = "0507778899",
+          vehicleMakeModel = "فورد إكسبلورر 2021",
+          plateNumber = "أ م ن 777",
+          vinNumber = "1FM5K8DH8LGA77777",
+          mileageKm = 80_000,
+          stage = RepairStage.IN_PROGRESS,
+          issueSummary = "تغيير زيت المحرك",
+          laborCost = 100.0,
+          partsJson = TaskItemsCodec.encode(
+            listOf(RepairTaskItem("t1", "فلتر زيت", cost = 50.0, isDone = true))
+          )
+        )
+      )
+      val existing = repo.activeRepairOrders.first().first { it.id == existingId }
+
+      val mergedDraft = RepairOrderEntity(
+        orderCode = "",
+        customerName = "سلطان الحربي",
+        customerPhone = "0507778899",
+        vehicleMakeModel = "فورد إكسبلورر 2021",
+        plateNumber = "أ م ن 777",
+        mileageKm = 80_500,
+        priority = RepairPriority.URGENT,
+        issueSummary = "فحص وتبديل فحمات أمامية",
+        mechanicNotes = "صوت صفير عند الفرملة",
+        laborCost = 150.0,
+        partsJson = TaskItemsCodec.encode(
+          listOf(RepairTaskItem("t2", "فحمات أمامية", cost = 350.0, isDone = false))
+        )
+      )
+
+      val returnedId = repo.mergeIntoOpenRepairOrder(existing, mergedDraft)
+      assertEquals(existingId, returnedId)
+
+      val updated = repo.activeRepairOrders.first().first { it.id == existingId }
+      assertEquals("WO-777", updated.orderCode)
+      assertEquals(250.0, updated.laborCost, 0.01)
+      assertEquals(80_500, updated.mileageKm)
+      assertEquals(RepairPriority.URGENT, updated.priority)
+      assertTrue(updated.issueSummary.contains("تغيير زيت المحرك"))
+      assertTrue(updated.issueSummary.contains("فحص وتبديل فحمات أمامية"))
+      assertEquals(3, TaskItemsCodec.decode(updated.partsJson).size)
+    } finally {
+      db.close()
+    }
+  }
 }
+

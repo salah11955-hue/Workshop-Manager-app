@@ -11,6 +11,7 @@ import com.example.data.local.PackageItemsCodec
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.SyncLogEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.local.TechnicianEntity
@@ -42,6 +43,7 @@ class WorkshopRepository(private val database: AppDatabase) {
     private val servicePackageDao = database.servicePackageDao()
     private val technicianDao = database.technicianDao()
     private val expenseDao = database.expenseDao()
+    private val staffMemberDao = database.staffMemberDao()
     private val syncLogDao = database.syncLogDao()
 
     val activeAppointments: Flow<List<AppointmentEntity>> = appointmentDao.observeActiveAppointments()
@@ -52,6 +54,7 @@ class WorkshopRepository(private val database: AppDatabase) {
     val activeServicePackages: Flow<List<ServicePackageEntity>> = servicePackageDao.observeActivePackages()
     val activeTechnicians: Flow<List<TechnicianEntity>> = technicianDao.observeActiveTechnicians()
     val activeExpenses: Flow<List<ExpenseEntity>> = expenseDao.observeActiveExpenses()
+    val activeStaffMembers: Flow<List<StaffMemberEntity>> = staffMemberDao.observeActiveStaff()
     val recentSyncLogs: Flow<List<SyncLogEntity>> = syncLogDao.observeRecentLogs()
 
     suspend fun saveAppointment(appointment: AppointmentEntity): Long {
@@ -113,6 +116,77 @@ class WorkshopRepository(private val database: AppDatabase) {
             plateNumber = toSave.plateNumber,
             vinNumber = toSave.vinNumber,
             mileageKm = toSave.mileageKm
+        )
+        return id
+    }
+
+    suspend fun mergeIntoOpenRepairOrder(
+        existingOrder: RepairOrderEntity,
+        newDraftOrder: RepairOrderEntity
+    ): Long {
+        val now = System.currentTimeMillis()
+        val existingTasks = TaskItemsCodec.decode(existingOrder.partsJson)
+        val draftTasks = TaskItemsCodec.decode(newDraftOrder.partsJson)
+        val newIssueText = newDraftOrder.issueSummary.trim()
+        val addedIssueTask = if (newIssueText.isNotBlank()) {
+            listOf(
+                RepairTaskItem(
+                    id = UUID.randomUUID().toString(),
+                    title = "إضافة: $newIssueText",
+                    cost = 0.0,
+                    isDone = false
+                )
+            )
+        } else {
+            emptyList()
+        }
+        val combinedTasks = existingTasks + addedIssueTask + draftTasks
+        val combinedLabor = (existingOrder.laborCost + newDraftOrder.laborCost.coerceAtLeast(0.0)).coerceAtLeast(0.0)
+        val totals = InvoiceCalculator.calculate(
+            tasks = combinedTasks,
+            laborCost = combinedLabor,
+            discountAmount = existingOrder.discountAmount,
+            taxRatePercent = existingOrder.taxRatePercent,
+            paidAmount = existingOrder.paidAmount
+        )
+
+        val mergedIssue = listOf(existingOrder.issueSummary.trim(), newIssueText)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" + ")
+
+        val mergedNotes = listOf(existingOrder.mechanicNotes.trim(), newDraftOrder.mechanicNotes.trim())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
+
+        val existingPhotos = PhotoItemsCodec.decode(existingOrder.photosJson)
+        val draftPhotos = PhotoItemsCodec.decode(newDraftOrder.photosJson)
+        val mergedPhotosJson = PhotoItemsCodec.encode(existingPhotos + draftPhotos)
+
+        val updated = existingOrder.copy(
+            issueSummary = mergedIssue,
+            mechanicNotes = mergedNotes,
+            partsJson = TaskItemsCodec.encode(combinedTasks),
+            photosJson = mergedPhotosJson,
+            laborCost = combinedLabor,
+            paymentStatus = totals.computedPaymentStatus,
+            partsCostTotal = totals.partsCostBasis,
+            vinNumber = existingOrder.vinNumber.ifBlank { newDraftOrder.vinNumber.trim().uppercase() },
+            mileageKm = maxOf(existingOrder.mileageKm, newDraftOrder.mileageKm),
+            nextServiceKm = maxOf(existingOrder.nextServiceKm, newDraftOrder.nextServiceKm),
+            priority = if (newDraftOrder.priority == RepairPriority.URGENT) RepairPriority.URGENT else existingOrder.priority,
+            technicianName = existingOrder.technicianName.ifBlank { newDraftOrder.technicianName },
+            updatedAt = now
+        )
+        val id = repairOrderDao.insertOrReplace(updated)
+        ensureCustomerAndVehicleRecords(
+            customerName = updated.customerName,
+            customerPhone = updated.customerPhone,
+            vehicleMakeModel = updated.vehicleMakeModel,
+            plateNumber = updated.plateNumber,
+            vinNumber = updated.vinNumber,
+            mileageKm = updated.mileageKm
         )
         return id
     }
@@ -512,6 +586,30 @@ class WorkshopRepository(private val database: AppDatabase) {
 
     suspend fun deleteExpense(id: Long) = expenseDao.softDeleteById(id)
 
+    // Staff Members & Granular Permissions
+    suspend fun saveStaffMember(staff: StaffMemberEntity): Long {
+        val now = System.currentTimeMillis()
+        return staffMemberDao.insertOrReplace(
+            staff.copy(
+                fullName = staff.fullName.trim(),
+                phone = staff.phone.trim(),
+                password = staff.password.trim(),
+                createdAt = if (staff.id == 0L) now else staff.createdAt,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun setStaffSuspended(staffId: Long, suspended: Boolean) {
+        staffMemberDao.setSuspended(staffId, suspended, System.currentTimeMillis())
+    }
+
+    suspend fun updateStaffPassword(staffId: Long, newPassword: String) {
+        staffMemberDao.updatePassword(staffId, newPassword.trim(), System.currentTimeMillis())
+    }
+
+    suspend fun deleteStaffMember(staffId: Long) = staffMemberDao.softDeleteById(staffId)
+
     // Sync getters/upserts
     suspend fun getAllAppointmentsForSync(): List<AppointmentEntity> = appointmentDao.getAllIncludingDeleted()
     suspend fun getAllRepairOrdersForSync(): List<RepairOrderEntity> = repairOrderDao.getAllIncludingDeleted()
@@ -521,6 +619,7 @@ class WorkshopRepository(private val database: AppDatabase) {
     suspend fun getAllServicePackagesForSync(): List<ServicePackageEntity> = servicePackageDao.getAllIncludingDeleted()
     suspend fun getAllTechniciansForSync(): List<TechnicianEntity> = technicianDao.getAllIncludingDeleted()
     suspend fun getAllExpensesForSync(): List<ExpenseEntity> = expenseDao.getAllIncludingDeleted()
+    suspend fun getAllStaffForSync(): List<StaffMemberEntity> = staffMemberDao.getAllIncludingDeleted()
 
     suspend fun upsertAppointmentBySyncUuid(incoming: AppointmentEntity) {
         val existing = appointmentDao.getBySyncUuid(incoming.syncUuid)
@@ -582,6 +681,13 @@ class WorkshopRepository(private val database: AppDatabase) {
         }
     }
 
+    suspend fun upsertStaffBySyncUuid(incoming: StaffMemberEntity) {
+        val existing = staffMemberDao.getBySyncUuid(incoming.syncUuid)
+        if (existing == null || incoming.updatedAt > existing.updatedAt) {
+            staffMemberDao.insertOrReplace(incoming.copy(id = existing?.id ?: 0L))
+        }
+    }
+
     suspend fun replaceAllFromSync(
         appointments: List<AppointmentEntity>,
         repairOrders: List<RepairOrderEntity>,
@@ -590,7 +696,8 @@ class WorkshopRepository(private val database: AppDatabase) {
         inventoryParts: List<InventoryPartEntity> = emptyList(),
         servicePackages: List<ServicePackageEntity> = emptyList(),
         technicians: List<TechnicianEntity> = emptyList(),
-        expenses: List<ExpenseEntity> = emptyList()
+        expenses: List<ExpenseEntity> = emptyList(),
+        staffMembers: List<StaffMemberEntity> = emptyList()
     ) {
         repairOrderDao.replaceAllData(
             appointments = appointments.map { it.copy(id = 0) },
@@ -601,13 +708,15 @@ class WorkshopRepository(private val database: AppDatabase) {
             servicePackages = servicePackages.map { it.copy(id = 0) },
             technicians = technicians.map { it.copy(id = 0) },
             expenses = expenses.map { it.copy(id = 0) },
+            staffMembers = staffMembers.map { it.copy(id = 0) },
             appointmentDao = appointmentDao,
             customerDao = customerDao,
             vehicleDao = vehicleDao,
             inventoryPartDao = inventoryPartDao,
             servicePackageDao = servicePackageDao,
             technicianDao = technicianDao,
-            expenseDao = expenseDao
+            expenseDao = expenseDao,
+            staffMemberDao = staffMemberDao
         )
     }
 

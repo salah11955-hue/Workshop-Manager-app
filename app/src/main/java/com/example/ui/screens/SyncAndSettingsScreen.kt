@@ -19,12 +19,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
@@ -36,20 +45,25 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,23 +75,33 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.local.PermissionsCodec
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.SyncLogEntity
 import com.example.model.AppThemeMode
 import com.example.model.DistanceUnit
 import com.example.model.SyncDirection
 import com.example.model.SyncMergeMode
 import com.example.model.SyncScope
+import com.example.model.UserRole
+import com.example.model.WorkshopPermission
 import com.example.model.WorkshopSettings
 import com.example.sync.SyncPreviewSummary
 import com.example.ui.WorkshopUiState
+import com.example.ui.components.StatusBadgePill
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyMid
 import com.example.ui.theme.RacingOrange
+import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.StatusBlue
 import com.example.ui.theme.StatusBlueBg
+import com.example.ui.theme.StatusCrimson
+import com.example.ui.theme.StatusCrimsonBg
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusEmeraldBg
 import com.example.util.ArabicFormatters
@@ -90,8 +114,14 @@ fun SyncAndSettingsScreen(
     onSaveBackupFile: () -> Unit,
     onExportCsvReport: () -> Unit,
     onSaveSettings: (WorkshopSettings) -> Unit,
-    onSwitchRole: (com.example.model.UserRole, String) -> Unit,
-    onSaveAdminPin: (String) -> Unit,
+    onSwitchRole: (UserRole, String) -> Unit,
+    onSwitchToStaff: (StaffMemberEntity, String) -> Unit,
+    onSaveAppLockSettings: (Boolean, String) -> Unit,
+    onLockAppNow: () -> Unit,
+    onSaveStaffMember: (StaffMemberEntity) -> Unit,
+    onUpdateStaffPassword: (Long, String) -> Unit,
+    onSetStaffSuspended: (Long, Boolean) -> Unit,
+    onDeleteStaffMember: (Long) -> Unit,
     onLoadDemoData: () -> Unit,
     onClearSyncLogs: () -> Unit,
     modifier: Modifier = Modifier
@@ -115,18 +145,31 @@ fun SyncAndSettingsScreen(
     var distanceUnit by rememberSaveable(uiState.settings.distanceUnit) {
         mutableStateOf(uiState.settings.distanceUnit)
     }
-    var pinInput by rememberSaveable { mutableStateOf("") }
+    var appLockEnabledDraft by rememberSaveable(uiState.settings.appLockEnabled) {
+        mutableStateOf(uiState.settings.appLockEnabled)
+    }
+    var adminPasswordInput by rememberSaveable { mutableStateOf("") }
+    var passwordLockError by rememberSaveable { mutableStateOf<String?>(null) }
+
     var showPinPromptForAdmin by rememberSaveable { mutableStateOf(false) }
     var unlockAttemptPin by rememberSaveable { mutableStateOf("") }
+    var staffToPromptPassword by remember { mutableStateOf<StaffMemberEntity?>(null) }
+    var staffPromptPasswordText by remember { mutableStateOf("") }
 
-    val isTechnician = uiState.settings.activeRole == com.example.model.UserRole.TECHNICIAN
+    var showStaffEditorDialog by rememberSaveable { mutableStateOf(false) }
+    var editingStaffMember by remember { mutableStateOf<StaffMemberEntity?>(null) }
+    var staffForPasswordReset by remember { mutableStateOf<StaffMemberEntity?>(null) }
+    var staffForDeleteConfirm by remember { mutableStateOf<StaffMemberEntity?>(null) }
+
+    val canManageBackupAndSettings = uiState.hasPermission(WorkshopPermission.MANAGE_BACKUP_SYNC)
+    val isAdmin = uiState.isAdminSession
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        if (isTechnician) {
+        if (!canManageBackupAndSettings) {
             item {
                 Card(
                     shape = MaterialTheme.shapes.medium,
@@ -134,7 +177,7 @@ fun SyncAndSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "تم إخفاء النسخ الاحتياطي والمزامنة وإعدادات الورشة في وضع «الفني». يمكنك التبديل لوضع الإدارة من الأسفل.",
+                        text = "الحساب الحالي (${uiState.activeDisplayName}) لا يملك صلاحية النسخ الاحتياطي وتعديل إعدادات الورشة. يمكنك تبديل الحساب من الأسفل.",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(14.dp)
                     )
@@ -143,7 +186,7 @@ fun SyncAndSettingsScreen(
         }
 
         // Dedicated On-Device Backup & Restore Card (Direct Save to Chosen Location - No Share Sheet)
-        if (!isTechnician) {
+        if (canManageBackupAndSettings) {
             item {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -390,7 +433,7 @@ fun SyncAndSettingsScreen(
         }
         }
 
-        // Local Role & PIN Lock Card
+        // App Lock Password & Roles Switcher Card
         item {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -400,31 +443,61 @@ fun SyncAndSettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "الصلاحيات وقفل الإدارة المحلي",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = RacingOrange)
+                            Column {
+                                Text(
+                                    text = "كلمة مرور التطبيق وتبديل الحسابات",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "الحساب الحالي: ${uiState.activeDisplayName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                        if (uiState.settings.appLockEnabled || uiState.staffMembers.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = onLockAppNow,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("lock_app_now_btn")
+                            ) {
+                                Text("قفل الآن", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
                     Text(
                         text = uiState.settings.activeRole.description,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        com.example.model.UserRole.entries.forEach { role ->
+                        UserRole.entries.forEach { role ->
                             FilterChip(
-                                selected = uiState.settings.activeRole == role,
+                                selected = uiState.activeStaffMember == null && uiState.settings.activeRole == role,
                                 onClick = {
-                                    if (role == com.example.model.UserRole.ADMIN &&
-                                        uiState.settings.activeRole != com.example.model.UserRole.ADMIN &&
-                                        uiState.settings.adminPin.isNotBlank()
+                                    if (role == UserRole.ADMIN &&
+                                        !uiState.isAdminSession &&
+                                        uiState.settings.effectiveAdminPassword.isNotBlank()
                                     ) {
                                         unlockAttemptPin = ""
                                         showPinPromptForAdmin = true
@@ -438,30 +511,280 @@ fun SyncAndSettingsScreen(
                         }
                     }
 
-                    if (uiState.settings.activeRole == com.example.model.UserRole.ADMIN) {
+                    if (uiState.staffMembers.isNotEmpty()) {
+                        Text(
+                            text = "التبديل السريع لحساب موظف:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            uiState.staffMembers.forEach { staff ->
+                                val isCurrent = uiState.activeStaffMember?.syncUuid == staff.syncUuid
+                                FilterChip(
+                                    selected = isCurrent,
+                                    enabled = !staff.isSuspended,
+                                    onClick = {
+                                        if (staff.password.isNotBlank()) {
+                                            staffPromptPasswordText = ""
+                                            staffToPromptPassword = staff
+                                        } else {
+                                            onSwitchToStaff(staff, "")
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            if (staff.isSuspended) "${staff.fullName} (معلّق)"
+                                            else staff.fullName
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (isAdmin) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "تفعيل قفل التطبيق عند التشغيل",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "يطلب كلمة مرور المدير أو الموظف عند فتح البرنامج",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = appLockEnabledDraft,
+                                onCheckedChange = { enabled ->
+                                    appLockEnabledDraft = enabled
+                                    passwordLockError = null
+                                    if (!enabled) {
+                                        onSaveAppLockSettings(false, adminPasswordInput)
+                                    }
+                                },
+                                modifier = Modifier.testTag("app_lock_switch")
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedTextField(
-                                value = pinInput,
-                                onValueChange = { pinInput = it.filter { ch -> ch.isDigit() }.take(6) },
+                                value = adminPasswordInput,
+                                onValueChange = {
+                                    adminPasswordInput = it
+                                    passwordLockError = null
+                                },
                                 label = {
                                     Text(
-                                        if (uiState.settings.adminPin.isBlank()) "تعيين رمز PIN للإدارة (أرقام)"
-                                        else "رمز PIN مفعّل • أدخل رمزاً جديداً للتغيير"
+                                        if (uiState.settings.effectiveAdminPassword.isBlank()) "تعيين كلمة مرور التطبيق"
+                                        else "كلمة مرور مفعّلة • أدخل جديدة للتغيير"
                                     )
                                 },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 singleLine = true,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_password_input")
                             )
-                            Button(onClick = {
-                                onSaveAdminPin(pinInput)
-                                pinInput = ""
-                            }) {
-                                Text(if (pinInput.isBlank() && uiState.settings.adminPin.isNotBlank()) "إلغاء القفل" else "حفظ PIN")
+                            Button(
+                                onClick = {
+                                    val cleanPass = adminPasswordInput.trim()
+                                    if (appLockEnabledDraft && cleanPass.isBlank() && uiState.settings.effectiveAdminPassword.isBlank()) {
+                                        passwordLockError = "أدخل كلمة مرور أولاً"
+                                        return@Button
+                                    }
+                                    onSaveAppLockSettings(appLockEnabledDraft, cleanPass)
+                                    adminPasswordInput = ""
+                                },
+                                modifier = Modifier.testTag("save_app_password_btn")
+                            ) {
+                                Text("حفظ")
+                            }
+                        }
+
+                        if (!passwordLockError.isNullOrBlank()) {
+                            Text(
+                                text = passwordLockError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Staff & Permissions Management Card (Admin only)
+        if (isAdmin) {
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Group, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Column {
+                                    Text(
+                                        text = "إدارة الموظفين والصلاحيات (${uiState.staffMembers.size})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "إضافة فني / استقبال / مسؤول مخازن وتحديد صلاحياتهم",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    editingStaffMember = null
+                                    showStaffEditorDialog = true
+                                },
+                                modifier = Modifier.testTag("add_staff_member_btn")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("موظف")
+                            }
+                        }
+
+                        if (uiState.staffMembers.isEmpty()) {
+                            Text(
+                                text = "لم يتم إضافة حسابات موظفين بعد. أضف موظفاً واختر دوره وصلاحياته وكلمة مروره.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            uiState.staffMembers.forEach { staff ->
+                                val perms = PermissionsCodec.decode(staff.permissionsJson)
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (staff.isSuspended) StatusCrimson.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = staff.fullName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "${staff.role.arabicLabel.substringBefore(" (")} • ${perms.size} صلاحية" +
+                                                        if (staff.phone.isNotBlank()) " • ${staff.phone}" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            StatusBadgePill(
+                                                label = if (staff.isSuspended) "معلّق مؤقتاً" else "نشط",
+                                                fgColor = if (staff.isSuspended) Color(0xFF991B1B) else Color(0xFF065F46),
+                                                bgColor = if (staff.isSuspended) StatusCrimsonBg else StatusEmeraldBg
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    editingStaffMember = staff
+                                                    showStaffEditorDialog = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("edit_staff_${staff.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("الصلاحيات", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { staffForPasswordReset = staff },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("password_staff_${staff.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("كلمة المرور", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onSetStaffSuspended(staff.id, !staff.isSuspended) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("suspend_staff_${staff.id}")
+                                            ) {
+                                                Icon(
+                                                    if (staff.isSuspended) Icons.Rounded.PlayCircleOutline else Icons.Rounded.PauseCircleOutline,
+                                                    contentDescription = null,
+                                                    tint = if (staff.isSuspended) StatusEmerald else StatusAmber,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    if (staff.isSuspended) "إلغاء التعليق" else "تعليق مؤقت",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { staffForDeleteConfirm = staff },
+                                                modifier = Modifier.testTag("delete_staff_${staff.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "حذف الموظف",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -470,7 +793,7 @@ fun SyncAndSettingsScreen(
         }
 
         // Workshop Identity & App Settings
-        if (!isTechnician) {
+        if (canManageBackupAndSettings) {
         item {
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -659,20 +982,21 @@ fun SyncAndSettingsScreen(
         AlertDialog(
             onDismissRequest = { showPinPromptForAdmin = false },
             properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
-            title = { Text("رمز PIN للإدارة") },
+            title = { Text("كلمة مرور الإدارة") },
             text = {
                 OutlinedTextField(
                     value = unlockAttemptPin,
-                    onValueChange = { unlockAttemptPin = it.filter { ch -> ch.isDigit() }.take(6) },
-                    label = { Text("أدخل رمز الإدارة") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    onValueChange = { unlockAttemptPin = it },
+                    label = { Text("أدخل كلمة مرور الإدارة") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 Button(onClick = {
-                    onSwitchRole(com.example.model.UserRole.ADMIN, unlockAttemptPin)
+                    onSwitchRole(UserRole.ADMIN, unlockAttemptPin)
                     showPinPromptForAdmin = false
                 }) {
                     Text("تأكيد")
@@ -683,6 +1007,276 @@ fun SyncAndSettingsScreen(
             }
         )
     }
+
+    staffToPromptPassword?.let { staff ->
+        AlertDialog(
+            onDismissRequest = { staffToPromptPassword = null },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+            title = { Text("دخول ${staff.fullName}") },
+            text = {
+                OutlinedTextField(
+                    value = staffPromptPasswordText,
+                    onValueChange = { staffPromptPasswordText = it },
+                    label = { Text("أدخل كلمة مرور الموظف") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSwitchToStaff(staff, staffPromptPasswordText)
+                    staffToPromptPassword = null
+                }) {
+                    Text("دخول")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { staffToPromptPassword = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    if (showStaffEditorDialog) {
+        StaffMemberEditorDialog(
+            initial = editingStaffMember,
+            onDismiss = { showStaffEditorDialog = false },
+            onSave = { staff ->
+                onSaveStaffMember(staff)
+                showStaffEditorDialog = false
+            }
+        )
+    }
+
+    staffForPasswordReset?.let { staff ->
+        ChangeStaffPasswordDialog(
+            staffName = staff.fullName,
+            onDismiss = { staffForPasswordReset = null },
+            onSave = { newPassword ->
+                onUpdateStaffPassword(staff.id, newPassword)
+                staffForPasswordReset = null
+            }
+        )
+    }
+
+    staffForDeleteConfirm?.let { staff ->
+        AlertDialog(
+            onDismissRequest = { staffForDeleteConfirm = null },
+            properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+            title = { Text("حذف حساب موظف") },
+            text = { Text("هل تريد حذف حساب «${staff.fullName}» نهائياً؟") },
+            confirmButton = {
+                Button(onClick = {
+                    onDeleteStaffMember(staff.id)
+                    staffForDeleteConfirm = null
+                }) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { staffForDeleteConfirm = null }) { Text("إلغاء") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StaffMemberEditorDialog(
+    initial: StaffMemberEntity?,
+    onDismiss: () -> Unit,
+    onSave: (StaffMemberEntity) -> Unit
+) {
+    val key = initial?.id ?: -1L
+    var fullName by rememberSaveable(key) { mutableStateOf(initial?.fullName ?: "") }
+    var phone by rememberSaveable(key) { mutableStateOf(initial?.phone ?: "") }
+    var role by rememberSaveable(key) { mutableStateOf(initial?.role ?: UserRole.TECHNICIAN) }
+    var password by rememberSaveable(key) { mutableStateOf(initial?.password ?: "") }
+    var selectedPermissions by remember(key) {
+        mutableStateOf(
+            if (initial != null) {
+                PermissionsCodec.decode(initial.permissionsJson).toSet()
+            } else {
+                WorkshopPermission.defaultForRole(UserRole.TECHNICIAN)
+            }
+        )
+    }
+    var validationError by rememberSaveable(key) { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+        title = {
+            Text(if (initial == null) "إضافة موظف جديد وتحديد الصلاحيات" else "تعديل صلاحيات ${initial.fullName}")
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it; validationError = null },
+                    label = { Text("اسم الموظف *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("رقم الجوال") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (initial == null) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; validationError = null },
+                        label = { Text("كلمة المرور للدخول *") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("staff_password_input")
+                    )
+                }
+
+                Text("الدور الوظيفي:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    UserRole.entries.forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            onClick = {
+                                role = r
+                                selectedPermissions = WorkshopPermission.defaultForRole(r)
+                            },
+                            label = { Text(r.arabicLabel.substringBefore(" (")) },
+                            modifier = Modifier.testTag("staff_role_${r.name}")
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+                Text("الصلاحيات الممنوحة:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+
+                WorkshopPermission.entries.forEach { perm ->
+                    val checked = perm in selectedPermissions
+                    Surface(
+                        onClick = {
+                            selectedPermissions = if (checked) selectedPermissions - perm else selectedPermissions + perm
+                        },
+                        shape = MaterialTheme.shapes.small,
+                        color = if (checked) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { isChecked ->
+                                    selectedPermissions = if (isChecked) selectedPermissions + perm else selectedPermissions - perm
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(perm.arabicLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Text(perm.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+
+                if (validationError != null) {
+                    Text(validationError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (fullName.isBlank()) {
+                        validationError = "يرجى إدخال اسم الموظف"
+                        return@Button
+                    }
+                    if (initial == null && password.isBlank()) {
+                        validationError = "يرجى تعيين كلمة مرور للموظف"
+                        return@Button
+                    }
+                    val updated = (initial ?: StaffMemberEntity(fullName = fullName.trim())).copy(
+                        fullName = fullName.trim(),
+                        phone = phone.trim(),
+                        role = role,
+                        password = if (initial == null) password.trim() else initial.password,
+                        permissionsJson = PermissionsCodec.encode(selectedPermissions.toList())
+                    )
+                    onSave(updated)
+                },
+                modifier = Modifier.testTag("save_staff_member_btn")
+            ) {
+                Text("حفظ الموظف")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@Composable
+private fun ChangeStaffPasswordDialog(
+    staffName: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var newPassword by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
+        title = { Text("تغيير كلمة مرور $staffName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it; error = null },
+                    label = { Text("كلمة المرور الجديدة *") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("new_staff_password_input")
+                )
+                if (error != null) {
+                    Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (newPassword.isBlank()) {
+                        error = "أدخل كلمة المرور الجديدة"
+                        return@Button
+                    }
+                    onSave(newPassword.trim())
+                },
+                modifier = Modifier.testTag("confirm_staff_password_btn")
+            ) {
+                Text("حفظ كلمة المرور")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }
 
 @Composable

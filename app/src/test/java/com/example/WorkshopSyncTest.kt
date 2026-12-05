@@ -1,22 +1,30 @@
 package com.example
 
 import com.example.data.local.AppointmentEntity
+import com.example.data.local.PermissionsCodec
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.model.AppointmentStatus
 import com.example.model.DistanceUnit
 import com.example.model.InspectionPhotoItem
 import com.example.model.InvoiceCalculator
+import com.example.model.OrderType
 import com.example.model.PaymentStatus
 import com.example.model.PhotoPhase
 import com.example.model.RepairStage
 import com.example.model.RepairTaskItem
 import com.example.model.SyncScope
+import com.example.model.UserRole
+import com.example.model.WorkshopOrderMatcher
+import com.example.model.WorkshopPermission
 import com.example.sync.SyncBundleCodec
 import com.example.sync.SyncBundleCodec.toDto
 import com.example.sync.WorkshopSyncBundle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -346,5 +354,151 @@ class WorkshopSyncTest {
         assertEquals(460.0, totals.grandTotal, 0.01)
         assertEquals(PaymentStatus.PAID, totals.computedPaymentStatus)
     }
+
+    @Test
+    fun orderMatcher_detectsOpenRepairOrderByVinPlateOrPhoneAndIgnoresDeliveredOrEstimates() {
+        val openOrder = RepairOrderEntity(
+            syncUuid = "open-1",
+            orderCode = "WO-101",
+            orderType = OrderType.REPAIR_ORDER,
+            customerName = "فهد",
+            customerPhone = "0501234567",
+            vehicleMakeModel = "هيونداي سوناتا 2022",
+            plateNumber = "أ ب ج 1234",
+            vinNumber = "KMHL14JA5MA102938",
+            stage = RepairStage.IN_PROGRESS,
+            issueSummary = "فحص دوري"
+        )
+        val deliveredOrder = openOrder.copy(
+            syncUuid = "delivered-1",
+            orderCode = "WO-099",
+            plateNumber = "د هـ و 5555",
+            vinNumber = "1FM5K8DH8LGA48210",
+            customerPhone = "0559990000",
+            stage = RepairStage.DELIVERED
+        )
+        val estimateOrder = openOrder.copy(
+            syncUuid = "est-1",
+            orderCode = "EST-202",
+            orderType = OrderType.ESTIMATE,
+            plateNumber = "س ص ع 7777",
+            vinNumber = "3FA6P0HD1NR204911",
+            customerPhone = "0548881111",
+            stage = RepairStage.DIAGNOSIS
+        )
+        val orders = listOf(deliveredOrder, estimateOrder, openOrder)
+
+        // Match by normalized VIN (ignoring spaces/lowercase)
+        val matchedVin = WorkshopOrderMatcher.findOpenOrderForVehicle(
+            orders = orders,
+            plateNumber = "",
+            vinNumber = " kmhl14ja5ma102938 ",
+            customerPhone = "",
+            vehicleMakeModel = ""
+        )
+        assertNotNull(matchedVin)
+        assertEquals("WO-101", matchedVin?.orderCode)
+
+        // Match by normalized plate
+        val matchedPlate = WorkshopOrderMatcher.findOpenOrderForVehicle(
+            orders = orders,
+            plateNumber = "أبج1234",
+            vinNumber = "",
+            customerPhone = "",
+            vehicleMakeModel = ""
+        )
+        assertEquals("WO-101", matchedPlate?.orderCode)
+
+        // Match by phone + vehicle make/model
+        val matchedPhoneModel = WorkshopOrderMatcher.findOpenOrderForVehicle(
+            orders = orders,
+            plateNumber = "",
+            vinNumber = "",
+            customerPhone = "050-123-4567",
+            vehicleMakeModel = " هيونداي سوناتا 2022 "
+        )
+        assertEquals("WO-101", matchedPhoneModel?.orderCode)
+
+        // Ignores DELIVERED and ESTIMATE orders
+        assertNull(
+            WorkshopOrderMatcher.findOpenOrderForVehicle(
+                orders = orders,
+                plateNumber = "د هـ و 5555",
+                vinNumber = "1FM5K8DH8LGA48210",
+                customerPhone = "0559990000",
+                vehicleMakeModel = "هيونداي سوناتا 2022"
+            )
+        )
+        assertNull(
+            WorkshopOrderMatcher.findOpenOrderForVehicle(
+                orders = orders,
+                plateNumber = "س ص ع 7777",
+                vinNumber = "3FA6P0HD1NR204911",
+                customerPhone = "0548881111",
+                vehicleMakeModel = "هيونداي سوناتا 2022"
+            )
+        )
+    }
+
+    @Test
+    fun workshopPermission_defaultForRole_assignsExpectedCapabilities() {
+        val adminPerms = WorkshopPermission.defaultForRole(UserRole.ADMIN)
+        assertEquals(WorkshopPermission.entries.toSet(), adminPerms)
+
+        val techPerms = WorkshopPermission.defaultForRole(UserRole.TECHNICIAN)
+        assertTrue(techPerms.contains(WorkshopPermission.UPDATE_REPAIR_PROGRESS))
+        assertFalse(techPerms.contains(WorkshopPermission.DELETE_RECORDS))
+        assertFalse(techPerms.contains(WorkshopPermission.VIEW_FINANCIALS_INVOICES))
+
+        val receptionPerms = WorkshopPermission.defaultForRole(UserRole.RECEPTION)
+        assertTrue(receptionPerms.contains(WorkshopPermission.MANAGE_APPOINTMENTS))
+        assertTrue(receptionPerms.contains(WorkshopPermission.CREATE_EDIT_REPAIRS))
+        assertFalse(receptionPerms.contains(WorkshopPermission.MANAGE_BACKUP_SYNC))
+
+        val inventoryPerms = WorkshopPermission.defaultForRole(UserRole.INVENTORY_MANAGER)
+        assertTrue(inventoryPerms.contains(WorkshopPermission.MANAGE_INVENTORY))
+        assertFalse(inventoryPerms.contains(WorkshopPermission.MANAGE_EXPENSES_PROFITS))
+    }
+
+    @Test
+    fun syncBundle_preservesStaffMembersAndDefaultsEmptyWhenOmitted() {
+        val staff = StaffMemberEntity(
+            syncUuid = "staff-1",
+            fullName = "أحمد الفني",
+            phone = "0503334444",
+            role = UserRole.TECHNICIAN,
+            password = "pass123",
+            permissionsJson = PermissionsCodec.encode(
+                listOf(WorkshopPermission.UPDATE_REPAIR_PROGRESS, WorkshopPermission.MANAGE_INVENTORY)
+            ),
+            isSuspended = true
+        )
+        val bundle = WorkshopSyncBundle(
+            workshopName = "خبراء هونداي وفورد لصيانة السيارات",
+            staffMembers = listOf(staff.toDto())
+        )
+        val encoded = SyncBundleCodec.encode(bundle)
+        val decoded = SyncBundleCodec.decode(encoded).getOrThrow()
+        assertEquals(1, decoded.staffMembers.size)
+        val decodedStaff = decoded.staffMembers.first()
+        assertEquals("أحمد الفني", decodedStaff.fullName)
+        assertEquals(UserRole.TECHNICIAN.name, decodedStaff.role)
+        assertTrue(decodedStaff.isSuspended)
+        assertEquals(2, PermissionsCodec.decode(decodedStaff.permissionsJson).size)
+
+        // Legacy JSON without staffMembers field should decode safely with empty list
+        val legacyJson = """
+            {
+              "format": "workshop_manager_sync_v1",
+              "schemaVersion": 3,
+              "workshopName": "ورشة",
+              "appointments": [],
+              "repairOrders": []
+            }
+        """.trimIndent()
+        val decodedLegacy = SyncBundleCodec.decode(legacyJson).getOrThrow()
+        assertTrue(decodedLegacy.staffMembers.isEmpty())
+    }
 }
+
 
