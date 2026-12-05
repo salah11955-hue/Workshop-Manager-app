@@ -128,7 +128,7 @@ fun AppLockScreen(
                     modifier = Modifier.size(92.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.ic_workshop_logo_1796499975335),
+                        painter = painterResource(id = R.drawable.ic_workshop_logo_experts),
                         contentDescription = "شعار ورشة خبراء هونداي وفورد",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

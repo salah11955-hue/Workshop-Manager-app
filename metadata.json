@@ -1,5 +1,5 @@
 {
-  "name": "مدير الورشة",
+  "name": "ورشة خبراء هونداي",
   "description": "تطبيق إدارة ورشة صيانة السيارات للمواعيد وتتبع حالة الإصلاحات فورياً مع الحفظ المحلي والمزامنة عبر Quick Share والبلوتوث",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -56,7 +56,7 @@ object InvoicePdfGenerator {
         )
 
         val rawLogoBitmap = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_1796499975335)
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_experts)
         }.getOrNull()
 
         val document = PdfDocument()
@@ -457,7 +457,7 @@ object InvoicePdfGenerator {
         val dviItems = com.example.data.local.DviItemsCodec.decode(order.dviJson)
         val damageMarkers = com.example.data.local.DamageMarkersCodec.decode(order.damageMarkersJson)
         val rawLogoBitmap = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_1796499975335)
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_experts)
         }.getOrNull()
 
         val document = PdfDocument()
@@ -722,10 +722,12 @@ object InvoicePdfGenerator {
                 val g = Color.green(c)
                 val b = Color.blue(c)
                 val diff = max(abs(r - 17), max(abs(g - 39), abs(b - 60)))
-                pixels[idx] = if (diff < 24) {
+                val isDarkBackdrop = diff < 24 || (r < 32 && g < 62 && b < 95)
+                pixels[idx] = if (isDarkBackdrop) {
                     Color.TRANSPARENT
                 } else {
-                    val alpha = ((diff / 255f) * 20f).toInt().coerceIn(7, 20)
+                    val luminance = ((r + g + b) / 3f).coerceIn(0f, 255f)
+                    val alpha = ((luminance / 255f) * 20f).toInt().coerceIn(7, 20)
                     Color.argb(alpha, 17, 39, 60)
                 }
             }

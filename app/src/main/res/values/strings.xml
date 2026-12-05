@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">مدير الورشة</string>
+    <string name="app_name">ورشة خبراء هونداي</string>
     <string name="nav_dashboard">الرئيسية</string>
     <string name="nav_bays">العمليات</string>
     <string name="nav_appointments">المواعيد</string>

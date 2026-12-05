@@ -41,7 +41,7 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("مدير الورشة", appName)
+    assertEquals("ورشة خبراء هونداي", appName)
   }
 
   @Test
@@ -63,6 +63,16 @@ class ExampleRobolectricTest {
     // Center emblem pixel should have subtle non-blocking opacity (<= 25/255)
     val centerAlpha = Color.alpha(watermark.getPixel(20, 20))
     assertTrue("Expected subtle alpha in 1..25, got $centerAlpha", centerAlpha in 1..25)
+
+    // Verify deep navy-teal crest backdrop becomes transparent while silver emblem renders subtly
+    val tealSrc = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+    tealSrc.eraseColor(Color.rgb(2, 24, 46))
+    tealSrc.setPixel(20, 20, Color.rgb(230, 238, 245))
+    val tealWatermark = InvoicePdfGenerator.createSubtleWatermarkBitmap(tealSrc, 40)
+    assertNotNull(tealWatermark)
+    assertEquals(0, Color.alpha(tealWatermark!!.getPixel(5, 5)))
+    val silverAlpha = Color.alpha(tealWatermark.getPixel(20, 20))
+    assertTrue("Expected silver emblem subtle alpha in 1..25, got $silverAlpha", silverAlpha in 1..25)
   }
 
   @Test

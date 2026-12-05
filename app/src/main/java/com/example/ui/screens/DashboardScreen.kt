@@ -197,7 +197,7 @@ fun DashboardScreen(
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Image(
-                                    painter = painterResource(id = R.drawable.ic_workshop_logo_1796499975335),
+                                    painter = painterResource(id = R.drawable.ic_workshop_logo_experts),
                                     contentDescription = stringResource(R.string.cd_workshop_logo),
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
