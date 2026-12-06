@@ -4,10 +4,12 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.AppointmentEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.DamageMarkersCodec
+import com.example.data.local.DtcCodesCodec
 import com.example.data.local.DviItemsCodec
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.InventoryPartEntity
 import com.example.data.local.PackageItemsCodec
+import com.example.data.local.PaymentRecordsCodec
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
@@ -16,12 +18,18 @@ import com.example.data.local.SyncLogEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
+import com.example.data.local.WorkTimerSessionsCodec
 import com.example.model.AppointmentStatus
+import com.example.model.DistanceUnit
+import com.example.model.DtcCodeItem
 import com.example.model.DviCheckItem
 import com.example.model.ExpenseCategory
 import com.example.model.InspectionPhotoItem
 import com.example.model.InvoiceCalculator
+import com.example.model.OdometerConverter
 import com.example.model.OrderType
+import com.example.model.PaymentMethod
+import com.example.model.PaymentRecord
 import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
@@ -29,6 +37,7 @@ import com.example.model.RepairTaskItem
 import com.example.model.ServicePackageItemDto
 import com.example.model.SyncDirection
 import com.example.model.VehicleDamageMarker
+import com.example.model.WorkTimerSession
 import com.example.model.WorkshopOrderCodeGenerator
 import com.example.util.VinDecoder
 import kotlinx.coroutines.flow.Flow
@@ -96,12 +105,14 @@ class WorkshopRepository(private val database: AppDatabase) {
         val now = System.currentTimeMillis()
         val prefix = if (order.orderType == OrderType.ESTIMATE) "EST" else "WO"
         val tasks = TaskItemsCodec.decode(order.partsJson)
+        val payments = PaymentRecordsCodec.decode(order.paymentsJson)
+        val effectivePaid = InvoiceCalculator.resolvePaidAmount(payments, order.paidAmount)
         val totals = InvoiceCalculator.calculate(
             tasks = tasks,
             laborCost = order.laborCost,
             discountAmount = order.discountAmount,
             taxRatePercent = order.taxRatePercent,
-            paidAmount = order.paidAmount
+            paidAmount = effectivePaid
         )
         val id = orderCodeMutex.withLock {
             val code = order.orderCode.ifBlank {
@@ -109,6 +120,7 @@ class WorkshopRepository(private val database: AppDatabase) {
             }
             val toSave = order.copy(
                 orderCode = code,
+                paidAmount = totals.paidAmount,
                 paymentStatus = totals.computedPaymentStatus,
                 partsCostTotal = totals.partsCostBasis,
                 updatedAt = now,
@@ -226,22 +238,52 @@ class WorkshopRepository(private val database: AppDatabase) {
         }
     }
 
-    suspend fun updateRepairStage(order: RepairOrderEntity, newStage: RepairStage) {
+    suspend fun updateRepairStage(
+        order: RepairOrderEntity,
+        newStage: RepairStage,
+        technicianName: String? = null,
+        bayNumber: String? = null
+    ) {
         val now = System.currentTimeMillis()
-        // If moving to DELIVERED and timer is running, stop and accumulate elapsed time
+        val resolvedTech = technicianName?.trim()?.takeIf { it.isNotBlank() } ?: order.technicianName
+        val resolvedBay = bayNumber?.trim()?.takeIf { it.isNotBlank() } ?: order.bayNumber
+        // If moving to DELIVERED and timer is running, stop, accumulate elapsed time, and log session
         val runningSince = order.activeTimerStartedAt
-        val accumulated = if (newStage == RepairStage.DELIVERED && runningSince != null) {
-            order.trackedWorkMillis + (now - runningSince).coerceAtLeast(0L)
+        val existingSessions = WorkTimerSessionsCodec.decode(order.timerLogsJson)
+        val (accumulated, nextSessions, nextTimer, nextTimerOwner) = if (newStage == RepairStage.DELIVERED && runningSince != null) {
+            val delta = (now - runningSince).coerceAtLeast(0L)
+            val owner = order.activeTimerStaffName.ifBlank { resolvedTech.ifBlank { "الفني المناوب" } }
+            val session = WorkTimerSession(
+                id = UUID.randomUUID().toString(),
+                technicianName = owner,
+                startedAt = runningSince,
+                endedAt = now,
+                durationMillis = delta
+            )
+            TimerCloseResult(
+                trackedMillis = order.trackedWorkMillis + delta,
+                sessionsJson = WorkTimerSessionsCodec.encode(existingSessions + session),
+                activeStartedAt = null,
+                activeOwner = ""
+            )
         } else {
-            order.trackedWorkMillis
+            TimerCloseResult(
+                trackedMillis = order.trackedWorkMillis,
+                sessionsJson = order.timerLogsJson,
+                activeStartedAt = order.activeTimerStartedAt,
+                activeOwner = order.activeTimerStaffName
+            )
         }
-        val nextTimer = if (newStage == RepairStage.DELIVERED) null else order.activeTimerStartedAt
 
         repairOrderDao.update(
             order.copy(
                 stage = newStage,
+                technicianName = resolvedTech,
+                bayNumber = resolvedBay,
                 activeTimerStartedAt = nextTimer,
+                activeTimerStaffName = nextTimerOwner,
                 trackedWorkMillis = accumulated,
+                timerLogsJson = nextSessions,
                 stageUpdatedAt = now,
                 updatedAt = now
             )
@@ -259,20 +301,168 @@ class WorkshopRepository(private val database: AppDatabase) {
         }
     }
 
-    suspend fun toggleWorkTimer(order: RepairOrderEntity) {
+    private data class TimerCloseResult(
+        val trackedMillis: Long,
+        val sessionsJson: String,
+        val activeStartedAt: Long?,
+        val activeOwner: String
+    )
+
+    suspend fun updateOrderTechnicianAndBay(
+        order: RepairOrderEntity,
+        technicianName: String,
+        bayNumber: String = order.bayNumber
+    ) {
+        val now = System.currentTimeMillis()
+        val cleanTech = technicianName.trim()
+        val cleanBay = bayNumber.trim().ifBlank { order.bayNumber }
+        repairOrderDao.update(
+            order.copy(
+                technicianName = cleanTech,
+                bayNumber = cleanBay,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun toggleWorkTimer(
+        order: RepairOrderEntity,
+        technicianName: String = ""
+    ) {
         val now = System.currentTimeMillis()
         val started = order.activeTimerStartedAt
         val updated = if (started == null) {
-            order.copy(activeTimerStartedAt = now, updatedAt = now)
+            val owner = technicianName.trim()
+                .ifBlank { order.technicianName.trim() }
+                .ifBlank { "الفني المناوب" }
+            order.copy(
+                activeTimerStartedAt = now,
+                activeTimerStaffName = owner,
+                updatedAt = now
+            )
         } else {
             val delta = (now - started).coerceAtLeast(0L)
+            val owner = order.activeTimerStaffName.trim()
+                .ifBlank { technicianName.trim() }
+                .ifBlank { order.technicianName.trim() }
+                .ifBlank { "الفني المناوب" }
+            val currentSessions = WorkTimerSessionsCodec.decode(order.timerLogsJson)
+            val newSession = WorkTimerSession(
+                id = UUID.randomUUID().toString(),
+                technicianName = owner,
+                startedAt = started,
+                endedAt = now,
+                durationMillis = delta
+            )
             order.copy(
                 activeTimerStartedAt = null,
+                activeTimerStaffName = "",
                 trackedWorkMillis = order.trackedWorkMillis + delta,
+                timerLogsJson = WorkTimerSessionsCodec.encode(currentSessions + newSession),
                 updatedAt = now
             )
         }
         repairOrderDao.update(updated)
+    }
+
+    suspend fun addOrderPayment(
+        order: RepairOrderEntity,
+        amount: Double,
+        method: PaymentMethod = PaymentMethod.CASH,
+        note: String = "",
+        recordedBy: String = ""
+    ) {
+        val cleanAmount = amount.coerceAtLeast(0.0)
+        if (cleanAmount <= 0.0) return
+        val now = System.currentTimeMillis()
+        val existingPayments = PaymentRecordsCodec.decode(order.paymentsJson).toMutableList()
+        if (existingPayments.isEmpty() && order.paidAmount > 0.01) {
+            existingPayments += PaymentRecord(
+                id = UUID.randomUUID().toString(),
+                amount = order.paidAmount,
+                method = PaymentMethod.CASH,
+                note = "دفعة سابقة مسجلة",
+                recordedAt = order.updatedAt,
+                recordedBy = order.technicianName.ifBlank { recordedBy }
+            )
+        }
+        existingPayments += PaymentRecord(
+            id = UUID.randomUUID().toString(),
+            amount = cleanAmount,
+            method = method,
+            note = note.trim(),
+            recordedAt = now,
+            recordedBy = recordedBy.trim()
+        )
+        val totalPaid = existingPayments.sumOf { it.amount.coerceAtLeast(0.0) }
+        val tasks = TaskItemsCodec.decode(order.partsJson)
+        val totals = InvoiceCalculator.calculate(
+            tasks = tasks,
+            laborCost = order.laborCost,
+            discountAmount = order.discountAmount,
+            taxRatePercent = order.taxRatePercent,
+            paidAmount = totalPaid
+        )
+        repairOrderDao.update(
+            order.copy(
+                paymentsJson = PaymentRecordsCodec.encode(existingPayments),
+                paidAmount = totals.paidAmount,
+                paymentStatus = totals.computedPaymentStatus,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun removeOrderPayment(order: RepairOrderEntity, paymentId: String) {
+        val now = System.currentTimeMillis()
+        val updatedPayments = PaymentRecordsCodec.decode(order.paymentsJson)
+            .filterNot { it.id == paymentId }
+        val totalPaid = updatedPayments.sumOf { it.amount.coerceAtLeast(0.0) }
+        val tasks = TaskItemsCodec.decode(order.partsJson)
+        val totals = InvoiceCalculator.calculate(
+            tasks = tasks,
+            laborCost = order.laborCost,
+            discountAmount = order.discountAmount,
+            taxRatePercent = order.taxRatePercent,
+            paidAmount = totalPaid
+        )
+        repairOrderDao.update(
+            order.copy(
+                paymentsJson = PaymentRecordsCodec.encode(updatedPayments),
+                paidAmount = totals.paidAmount,
+                paymentStatus = totals.computedPaymentStatus,
+                updatedAt = now
+            )
+        )
+    }
+
+    suspend fun convertOrderOdometerUnit(
+        order: RepairOrderEntity,
+        currentMileage: Int,
+        currentNextService: Int,
+        targetUnit: DistanceUnit
+    ): Pair<Int, Int> {
+        val convertedMileage = OdometerConverter.convert(
+            value = currentMileage,
+            from = order.odometerUnit,
+            to = targetUnit
+        )
+        val convertedNextService = OdometerConverter.convert(
+            value = currentNextService,
+            from = order.odometerUnit,
+            to = targetUnit
+        )
+        if (order.id != 0L && (order.odometerUnit != targetUnit || order.mileageKm != convertedMileage || order.nextServiceKm != convertedNextService)) {
+            repairOrderDao.update(
+                order.copy(
+                    mileageKm = convertedMileage,
+                    nextServiceKm = convertedNextService,
+                    odometerUnit = targetUnit,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        return convertedMileage to convertedNextService
     }
 
     suspend fun updateRepairTasksAndBilling(
@@ -286,15 +476,23 @@ class WorkshopRepository(private val database: AppDatabase) {
         vinNumber: String = order.vinNumber,
         mileageKm: Int = order.mileageKm,
         nextServiceKm: Int = order.nextServiceKm,
-        warrantyDays: Int = order.warrantyDays
+        warrantyDays: Int = order.warrantyDays,
+        odometerUnit: DistanceUnit = order.odometerUnit,
+        technicianName: String = order.technicianName
     ) {
         val now = System.currentTimeMillis()
+        val existingPayments = PaymentRecordsCodec.decode(order.paymentsJson)
+        val resolvedPaid = if (existingPayments.isNotEmpty()) {
+            InvoiceCalculator.resolvePaidAmount(existingPayments, paidAmount)
+        } else {
+            paidAmount
+        }
         val totals = InvoiceCalculator.calculate(
             tasks = tasks,
             laborCost = laborCost,
             discountAmount = discountAmount,
             taxRatePercent = taxRatePercent,
-            paidAmount = paidAmount
+            paidAmount = resolvedPaid
         )
         repairOrderDao.update(
             order.copy(
@@ -310,6 +508,8 @@ class WorkshopRepository(private val database: AppDatabase) {
                 mileageKm = mileageKm.coerceAtLeast(0),
                 nextServiceKm = nextServiceKm.coerceAtLeast(0),
                 warrantyDays = warrantyDays.coerceAtLeast(0),
+                odometerUnit = odometerUnit,
+                technicianName = technicianName.trim(),
                 updatedAt = now
             )
         )
@@ -379,12 +579,16 @@ class WorkshopRepository(private val database: AppDatabase) {
     suspend fun updateRepairDviAndDamage(
         order: RepairOrderEntity,
         dviItems: List<DviCheckItem>,
-        damageMarkers: List<VehicleDamageMarker>
+        damageMarkers: List<VehicleDamageMarker>,
+        dtcCodes: List<DtcCodeItem> = DtcCodesCodec.decode(order.dtcCodesJson),
+        inspectionNotes: String = order.inspectionNotes
     ) {
         repairOrderDao.update(
             order.copy(
                 dviJson = DviItemsCodec.encode(dviItems),
                 damageMarkersJson = DamageMarkersCodec.encode(damageMarkers),
+                dtcCodesJson = DtcCodesCodec.encode(dtcCodes),
+                inspectionNotes = inspectionNotes.trim(),
                 updatedAt = System.currentTimeMillis()
             )
         )

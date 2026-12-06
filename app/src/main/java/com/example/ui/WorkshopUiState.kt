@@ -12,6 +12,7 @@ import com.example.data.local.SyncLogEntity
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
 import com.example.model.AppointmentStatus
+import com.example.model.DistanceUnit
 import com.example.model.OrderType
 import com.example.model.RepairStage
 import com.example.model.UserRole
@@ -24,14 +25,15 @@ enum class WorkshopTab(val route: String) {
     BAYS("bays"),
     APPOINTMENTS("appointments"),
     REPAIRS("repairs"),
+    FINANCE("finance"),
     SYNC("sync")
 }
 
 enum class OpsSection(val arabicLabel: String) {
-    BAYS_AND_PROFIT("الرافعات والأرباح"),
+    BAYS_AND_PROFIT("الرافعات والمركبات"),
     CUSTOMERS_CRM("العملاء والمركبات"),
     INVENTORY_PACKAGES("المخزون والباقات"),
-    TEAM_EXPENSES("الفنيون والمصروفات")
+    TEAM_EXPENSES("فريق الفنيين")
 }
 
 data class WorkshopDashboardStats(
@@ -76,7 +78,8 @@ data class VehicleHistoryGroup(
     val appointmentsCount: Int,
     val totalSpent: Double,
     val latestMileageKm: Int,
-    val nextServiceKm: Int
+    val nextServiceKm: Int,
+    val odometerUnit: DistanceUnit = DistanceUnit.KM
 )
 
 data class MaintenanceReminderItem(

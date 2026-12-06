@@ -20,14 +20,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CarCrash
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -55,14 +61,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.DamageSeverity
+import com.example.model.DtcCodeItem
 import com.example.model.DviCheckItem
 import com.example.model.DviCondition
 import com.example.model.VehicleDamageMarker
 import com.example.model.VehicleZone
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.RacingOrange
 import com.example.ui.theme.StatusAmber
@@ -80,12 +91,18 @@ import java.util.UUID
 fun DviAndBodyDiagramPanel(
     dviList: List<DviCheckItem>,
     markers: List<VehicleDamageMarker>,
+    dtcCodes: List<DtcCodeItem> = emptyList(),
+    inspectionNotes: String = "",
     onDviChange: (List<DviCheckItem>) -> Unit,
     onMarkersChange: (List<VehicleDamageMarker>) -> Unit,
-    onSaveDviAndDamage: (List<DviCheckItem>, List<VehicleDamageMarker>) -> Unit,
+    onDtcCodesChange: (List<DtcCodeItem>) -> Unit = {},
+    onInspectionNotesChange: (String) -> Unit = {},
+    onSaveDviAndDamage: (List<DviCheckItem>, List<VehicleDamageMarker>, List<DtcCodeItem>, String) -> Unit,
     onExportDviPdf: () -> Unit
 ) {
     var editingZone by rememberSaveable { mutableStateOf<VehicleZone?>(null) }
+    var newDtcCode by rememberSaveable { mutableStateOf("") }
+    var newDtcDesc by rememberSaveable { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Vehicle Body Acceptance Diagram Section
@@ -472,22 +489,198 @@ fun DviAndBodyDiagramPanel(
             }
         }
 
+        HorizontalDivider()
+
+        // OBD / DTC Fault Codes Section
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(Icons.Rounded.BugReport, contentDescription = null, tint = StatusCrimson)
+            Text(
+                text = "أكواد الأعطال الإلكترونية (OBD / DTC) (${dtcCodes.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = newDtcCode,
+                onValueChange = { newDtcCode = it.uppercase().replace(" ", "").take(12) },
+                label = { Text("الكود (مثل P0300)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Next
+                ),
+                modifier = Modifier
+                    .weight(0.95f)
+                    .testTag("dtc_code_input")
+            )
+            OutlinedTextField(
+                value = newDtcDesc,
+                onValueChange = { newDtcDesc = it },
+                label = { Text("وصف العطل") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    val code = newDtcCode.trim().uppercase()
+                    if (code.isNotBlank()) {
+                        onDtcCodesChange(
+                            dtcCodes + DtcCodeItem(
+                                id = UUID.randomUUID().toString(),
+                                code = code,
+                                description = newDtcDesc.trim()
+                            )
+                        )
+                        newDtcCode = ""
+                        newDtcDesc = ""
+                    }
+                }),
+                modifier = Modifier
+                    .weight(1.45f)
+                    .testTag("dtc_desc_input")
+            )
+            FilledTonalButton(
+                onClick = {
+                    val code = newDtcCode.trim().uppercase()
+                    if (code.isNotBlank()) {
+                        onDtcCodesChange(
+                            dtcCodes + DtcCodeItem(
+                                id = UUID.randomUUID().toString(),
+                                code = code,
+                                description = newDtcDesc.trim()
+                            )
+                        )
+                        newDtcCode = ""
+                        newDtcDesc = ""
+                    }
+                },
+                modifier = Modifier.testTag("add_dtc_code_btn")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "إضافة كود العطل")
+            }
+        }
+
+        if (dtcCodes.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                dtcCodes.forEach { dtc ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StatusCrimsonBg,
+                        border = BorderStroke(1.dp, StatusCrimson.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = StatusCrimson
+                            ) {
+                                Text(
+                                    text = dtc.code,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = dtc.description.ifBlank { "بدون وصف إضافي" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF0F172A),
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onDtcCodesChange(dtcCodes.filterNot { it.id == dtc.id }) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "حذف الكود", tint = StatusCrimson, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        // Body & Inspection Notes Field
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(Icons.Rounded.Notes, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(
+                text = "ملاحظات فحص الهيكل والتقرير",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        OutlinedTextField(
+            value = inspectionNotes,
+            onValueChange = onInspectionNotesChange,
+            label = { Text("ملاحظات شاملة حول الهيكل والفحص (تظهر في تقرير PDF)") },
+            minLines = 3,
+            maxLines = 6,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dvi_inspection_notes_input")
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
-                onClick = { onSaveDviAndDamage(dviList, markers) },
-                modifier = Modifier.weight(1f)
+                onClick = {
+                    val pendingCode = newDtcCode.trim().uppercase()
+                    val finalDtc = if (pendingCode.isNotBlank()) {
+                        val added = dtcCodes + DtcCodeItem(
+                            id = UUID.randomUUID().toString(),
+                            code = pendingCode,
+                            description = newDtcDesc.trim()
+                        )
+                        onDtcCodesChange(added)
+                        newDtcCode = ""
+                        newDtcDesc = ""
+                        added
+                    } else dtcCodes
+                    onSaveDviAndDamage(dviList, markers, finalDtc, inspectionNotes)
+                },
+                modifier = Modifier.weight(1f).testTag("save_dvi_and_body_btn")
             ) {
                 Text("حفظ الفحص والهيكل")
             }
             OutlinedButton(
                 onClick = {
-                    onSaveDviAndDamage(dviList, markers)
+                    val pendingCode = newDtcCode.trim().uppercase()
+                    val finalDtc = if (pendingCode.isNotBlank()) {
+                        val added = dtcCodes + DtcCodeItem(
+                            id = UUID.randomUUID().toString(),
+                            code = pendingCode,
+                            description = newDtcDesc.trim()
+                        )
+                        onDtcCodesChange(added)
+                        newDtcCode = ""
+                        newDtcDesc = ""
+                        added
+                    } else dtcCodes
+                    onSaveDviAndDamage(dviList, markers, finalDtc, inspectionNotes)
                     onExportDviPdf()
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).testTag("export_dvi_pdf_btn")
             ) {
                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = RacingOrange, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))

@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.StaffMemberEntity
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyMid
 import com.example.ui.theme.RacingOrange
@@ -202,7 +203,11 @@ fun AppLockScreen(
                                     onClearError()
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    ProfileAvatar(
+                                        photoPath = staff.photoPath,
+                                        displayName = staff.fullName,
+                                        size = 20.dp
+                                    )
                                 },
                                 label = {
                                     val roleShort = staff.role.arabicLabel.substringBefore(" (")
@@ -216,6 +221,26 @@ fun AppLockScreen(
                                 ),
                                 modifier = Modifier.testTag("lock_account_${staff.syncUuid}")
                             )
+                        }
+                    }
+                    if (selectedStaff != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                        ) {
+                            ProfileAvatar(
+                                photoPath = selectedStaff.photoPath,
+                                displayName = selectedStaff.fullName,
+                                size = 40.dp,
+                                borderColor = RacingOrange
+                            )
+                            Column {
+                                Text(selectedStaff.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(selectedStaff.role.arabicLabel.substringBefore(" ("), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }

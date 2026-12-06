@@ -47,12 +47,14 @@ object InvoicePdfGenerator {
         }.getOrNull() ?: Typeface.DEFAULT
 
         val tasks = TaskItemsCodec.decode(order.partsJson)
+        val payments = com.example.data.local.PaymentRecordsCodec.decode(order.paymentsJson)
+        val resolvedPaid = InvoiceCalculator.resolvePaidAmount(payments, order.paidAmount)
         val totals = InvoiceCalculator.calculate(
             tasks = tasks,
             laborCost = order.laborCost,
             discountAmount = order.discountAmount,
             taxRatePercent = order.taxRatePercent,
-            paidAmount = order.paidAmount
+            paidAmount = resolvedPaid
         )
 
         val rawLogoBitmap = runCatching {
@@ -238,8 +240,9 @@ object InvoicePdfGenerator {
                     bodyRightPaint
                 ) + 4f
             }
+            val techPart = if (order.technicianName.isNotBlank()) "  •  الفني: ${order.technicianName}" else ""
             canvas.drawText(
-                rtl("المرحلة الحالية: ${order.stage.arabicLabel}  •  فترة الضمان: ${order.warrantyDays} يوم"),
+                rtl("المرحلة الحالية: ${order.stage.arabicLabel}  •  الضمان: ${order.warrantyDays} يوم$techPart"),
                 rightEdge,
                 y + 8f,
                 boldRightPaint
@@ -398,6 +401,49 @@ object InvoicePdfGenerator {
                 sumY,
                 valueLeftPaint
             )
+            y = boxTop + boxHeight + 18f
+
+            // 6b. Itemized Payment Installments (when multiple payments are recorded)
+            if (payments.isNotEmpty()) {
+                if (y > PAGE_HEIGHT - 120f) {
+                    y = openNextPage()
+                }
+                activeCanvas.drawText(rtl("سجل الدفعات المستلمة (${payments.size})"), rightEdge, y, sectionTitlePaint)
+                y += 10f
+                activeCanvas.drawRoundRect(leftEdge, y, rightEdge, y + 22f, 6f, 6f, tableHeaderPaint)
+                activeCanvas.drawText(rtl("الدفعة / الطريقة والتاريخ"), rightEdge - 10f, y + 15f, boldRightPaint)
+                activeCanvas.drawText(rtl("المبلغ ($currency)"), leftEdge + 10f, y + 15f, valueLeftPaint)
+                y += 24f
+
+                payments.forEachIndexed { idx, payment ->
+                    if (y > PAGE_HEIGHT - 64f) {
+                        y = openNextPage()
+                    }
+                    if (idx % 2 == 1) {
+                        activeCanvas.drawRect(leftEdge, y, rightEdge, y + 20f, altRowPaint)
+                    }
+                    val details = buildString {
+                        append("${idx + 1}. ${payment.method.arabicLabel}")
+                        append(" • ${ArabicFormatters.formatDateTime(payment.recordedAt)}")
+                        if (payment.recordedBy.isNotBlank()) append(" • ${payment.recordedBy}")
+                        if (payment.note.isNotBlank()) append(" (${payment.note})")
+                    }
+                    val ellipsized = TextUtils.ellipsize(
+                        rtl(details),
+                        bodyRightPaint,
+                        fullWidth - 135f,
+                        TextUtils.TruncateAt.END
+                    ).toString()
+                    activeCanvas.drawText(ellipsized, rightEdge - 10f, y + 14f, bodyRightPaint)
+                    activeCanvas.drawText(
+                        ArabicFormatters.formatCurrency(payment.amount, currency),
+                        leftEdge + 10f,
+                        y + 14f,
+                        valueLeftPaint
+                    )
+                    y += 20f
+                }
+            }
 
             // 7. Right-aligned footer
             activeCanvas.drawText(
@@ -456,6 +502,7 @@ object InvoicePdfGenerator {
 
         val dviItems = com.example.data.local.DviItemsCodec.decode(order.dviJson)
         val damageMarkers = com.example.data.local.DamageMarkersCodec.decode(order.damageMarkersJson)
+        val dtcCodes = com.example.data.local.DtcCodesCodec.decode(order.dtcCodesJson)
         val rawLogoBitmap = runCatching {
             BitmapFactory.decodeResource(context.resources, R.drawable.ic_workshop_logo_experts)
         }.getOrNull()
@@ -463,8 +510,9 @@ object InvoicePdfGenerator {
         val document = PdfDocument()
         try {
             val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
-            val page = document.startPage(pageInfo)
-            val canvas = page.canvas
+            var currentPage = document.startPage(pageInfo)
+            var activeCanvas = currentPage.canvas
+            var pageNumber = 1
 
             val rightEdge = PAGE_WIDTH - MARGIN
             val leftEdge = MARGIN
@@ -472,8 +520,18 @@ object InvoicePdfGenerator {
 
             val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#11273C") }
             val orangePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E85D04") }
-            val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 244, 246, 249) }
-            val altRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 248, 250, 252) }
+            val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 244, 246, 249) }
+            val tableHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 226, 232, 240) }
+            val altRowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 248, 250, 252) }
+            val boxStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            }
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#CBD5E1")
+                strokeWidth = 1f
+            }
 
             val headerTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
@@ -489,114 +547,304 @@ object InvoicePdfGenerator {
             }
             val sectionTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#11273C")
-                textSize = 13f
+                textSize = 12.8f
                 typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
                 textAlign = Paint.Align.RIGHT
             }
             val bodyRightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#1E293B")
-                textSize = 10.8f
+                textSize = 10.5f
                 typeface = cairoTypeface
                 textAlign = Paint.Align.RIGHT
             }
-            val statusLeftPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            val boldRightPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0F172A")
                 textSize = 10.8f
+                typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+                textAlign = Paint.Align.RIGHT
+            }
+            val codeLeftPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#B91C1C")
+                textSize = 10.8f
+                typeface = Typeface.MONOSPACE
+                isFakeBoldText = true
+                textAlign = Paint.Align.LEFT
+            }
+            val statusLeftPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10.5f
                 typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
                 textAlign = Paint.Align.LEFT
             }
+            val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#64748B")
+                textSize = 9.5f
+                typeface = cairoTypeface
+                textAlign = Paint.Align.RIGHT
+            }
 
-            rawLogoBitmap?.let { logo ->
-                createSubtleWatermarkBitmap(logo, targetSize = 280)?.let { watermark ->
-                    canvas.drawBitmap(
-                        watermark,
-                        (PAGE_WIDTH - watermark.width) / 2f,
-                        (PAGE_HEIGHT - watermark.height) / 2f + 25f,
-                        null
-                    )
-                    watermark.recycle()
+            fun drawWatermark(targetCanvas: Canvas) {
+                rawLogoBitmap?.let { logo ->
+                    createSubtleWatermarkBitmap(logo, targetSize = 280)?.let { wm ->
+                        targetCanvas.drawBitmap(
+                            wm,
+                            (PAGE_WIDTH - wm.width) / 2f,
+                            (PAGE_HEIGHT - wm.height) / 2f + 25f,
+                            null
+                        )
+                        wm.recycle()
+                    }
                 }
             }
 
-            canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 96f, navyPaint)
-            canvas.drawRect(0f, 96f, PAGE_WIDTH.toFloat(), 101f, orangePaint)
+            fun openNextDviPage(): Float {
+                activeCanvas.drawText(
+                    rtl("$workshopName • تقرير الفحص (${order.orderCode}) — صفحة $pageNumber"),
+                    rightEdge,
+                    PAGE_HEIGHT - 22f,
+                    footerPaint
+                )
+                document.finishPage(currentPage)
+                pageNumber++
+                val nextInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+                currentPage = document.startPage(nextInfo)
+                activeCanvas = currentPage.canvas
+                drawWatermark(activeCanvas)
+                activeCanvas.drawText(
+                    rtl("$workshopName • فحص الهيكل والأعطال ${order.orderCode} (صفحة $pageNumber)"),
+                    rightEdge,
+                    34f,
+                    boldRightPaint
+                )
+                activeCanvas.drawLine(leftEdge, 42f, rightEdge, 42f, linePaint)
+                return 60f
+            }
+
+            drawWatermark(activeCanvas)
+
+            activeCanvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 92f, navyPaint)
+            activeCanvas.drawRect(0f, 92f, PAGE_WIDTH.toFloat(), 97f, orangePaint)
 
             var textRightEdge = rightEdge
             if (rawLogoBitmap != null) {
-                val logoSize = 54f
+                val logoSize = 52f
                 val logoLeft = rightEdge - logoSize
-                drawCircularLogo(canvas, rawLogoBitmap, logoLeft, 21f, logoSize)
+                drawCircularLogo(activeCanvas, rawLogoBitmap, logoLeft, 20f, logoSize)
                 textRightEdge = logoLeft - 14f
-                rawLogoBitmap.recycle()
             }
 
-            canvas.drawText(rtl(workshopName), textRightEdge, 44f, headerTitlePaint)
-            canvas.drawText(
-                rtl("تقرير الفحص الفني الشامل (DVI) وحالة الهيكل • ${order.orderCode}"),
+            activeCanvas.drawText(rtl(workshopName), textRightEdge, 42f, headerTitlePaint)
+            activeCanvas.drawText(
+                rtl("تقرير الفحص الشامل (DVI) ومخطط الهيكل والأعطال • ${order.orderCode}"),
                 textRightEdge,
-                68f,
+                66f,
                 headerSubPaint
             )
 
-            var y = 120f
-            canvas.drawRoundRect(leftEdge, y, rightEdge, y + 66f, 8f, 8f, cardBgPaint)
-            canvas.drawText(
-                rtl("المركبة: ${order.vehicleMakeModel}  |  اللوحة: ${order.plateNumber.ifBlank { "—" }}"),
+            var y = 112f
+            activeCanvas.drawRoundRect(leftEdge, y, rightEdge, y + 62f, 8f, 8f, cardBgPaint)
+            val techLabel = order.technicianName.ifBlank { "غير معين" }
+            activeCanvas.drawText(
+                rtl("المركبة: ${order.vehicleMakeModel}  |  اللوحة: ${order.plateNumber.ifBlank { "—" }}  |  الفني: $techLabel"),
                 rightEdge - 12f,
-                y + 24f,
+                y + 23f,
                 bodyRightPaint
             )
             val kmStr = if (order.mileageKm > 0) "${order.mileageKm} ${distanceUnit.shortLabel}" else "—"
-            canvas.drawText(
+            activeCanvas.drawText(
                 rtl("العميل: ${order.customerName}  |  العداد: $kmStr  |  الشاسيه: ${order.vinNumber.ifBlank { "—" }}"),
                 rightEdge - 12f,
-                y + 46f,
+                y + 44f,
                 bodyRightPaint
             )
-            y += 84f
+            y += 78f
 
-            canvas.drawText(rtl("نتائج فحص النقاط الأساسية"), rightEdge, y, sectionTitlePaint)
-            y += 14f
+            // 1. Top-Down Vehicle Body Schematic + Damage Legend + Damage Markers
+            activeCanvas.drawText(rtl("مخطط فحص الهيكل الخارجي عند الاستلام"), rightEdge, y, sectionTitlePaint)
+            y += 10f
+
+            val diagramBoxHeight = 198f
+            activeCanvas.drawRoundRect(leftEdge, y, rightEdge, y + diagramBoxHeight, 10f, 10f, cardBgPaint)
+            activeCanvas.drawRoundRect(leftEdge, y, rightEdge, y + diagramBoxHeight, 10f, 10f, boxStrokePaint)
+
+            val diagramLeft = rightEdge - 218f
+            val diagramWidth = 204f
+            drawCarBodySchematicOnPdf(
+                canvas = activeCanvas,
+                boxLeft = diagramLeft,
+                boxTop = y + 8f,
+                boxWidth = diagramWidth,
+                boxHeight = diagramBoxHeight - 16f,
+                markers = damageMarkers,
+                labelTypeface = cairoTypeface
+            )
+
+            // Right/Left side beside schematic: Severity Legend + Damage Summary
+            val infoRight = diagramLeft - 14f
+            val infoWidth = infoRight - (leftEdge + 12f)
+            var infoY = y + 22f
+            activeCanvas.drawText(rtl("دليل الألوان والحالة:"), infoRight, infoY, boldRightPaint)
+            infoY += 16f
+            val legendItems = listOf(
+                Color.parseColor("#D97706") to "خدش سطحي",
+                Color.parseColor("#E85D04") to "طعجة / صدمة",
+                Color.parseColor("#2563EB") to "رش / دهان",
+                Color.parseColor("#DC2626") to "كسر / مفقود"
+            )
+            legendItems.forEach { (dotColor, label) ->
+                val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dotColor }
+                activeCanvas.drawCircle(infoRight - 6f, infoY - 4f, 4.5f, dotPaint)
+                activeCanvas.drawText(rtl(label), infoRight - 16f, infoY, bodyRightPaint)
+                infoY += 15f
+            }
+            infoY += 6f
+            activeCanvas.drawText(rtl("الملاحظات المسجلة (${damageMarkers.size}):"), infoRight, infoY, boldRightPaint)
+            infoY += 15f
+            if (damageMarkers.isEmpty()) {
+                infoY = drawWrappedRightText(
+                    activeCanvas,
+                    rtl("• الهيكل سليم ولم تُسجَّل ملاحظات خدوش أو صدمات."),
+                    infoRight,
+                    infoY,
+                    infoWidth,
+                    bodyRightPaint
+                )
+            } else {
+                damageMarkers.take(4).forEach { marker ->
+                    val line = "• ${marker.zoneLabel}: ${marker.severity.arabicLabel}" +
+                        if (marker.note.isNotBlank()) " — ${marker.note}" else ""
+                    val truncated = TextUtils.ellipsize(
+                        rtl(line),
+                        bodyRightPaint,
+                        infoWidth,
+                        TextUtils.TruncateAt.END
+                    ).toString()
+                    activeCanvas.drawText(truncated, infoRight, infoY, bodyRightPaint)
+                    infoY += 14f
+                }
+                if (damageMarkers.size > 4) {
+                    activeCanvas.drawText(
+                        rtl("... (+${damageMarkers.size - 4} ملاحظات بالأسفل)"),
+                        infoRight,
+                        infoY,
+                        footerPaint
+                    )
+                }
+            }
+
+            y += diagramBoxHeight + 14f
+
+            if (damageMarkers.size > 4) {
+                damageMarkers.drop(4).forEach { marker ->
+                    if (y > PAGE_HEIGHT - 70f) y = openNextDviPage()
+                    val line = "• ${marker.zoneLabel}: ${marker.severity.arabicLabel}" +
+                        if (marker.note.isNotBlank()) " — ${marker.note}" else ""
+                    y = drawWrappedRightText(activeCanvas, rtl(line), rightEdge - 8f, y, fullWidth - 16f, bodyRightPaint)
+                }
+                y += 6f
+            }
+
+            // 2. OBD / DTC Fault Codes Table
+            if (y > PAGE_HEIGHT - 110f) y = openNextDviPage()
+            activeCanvas.drawText(rtl("أكواد الأعطال الإلكترونية (OBD / DTC)"), rightEdge, y, sectionTitlePaint)
+            y += 10f
+            if (dtcCodes.isEmpty()) {
+                activeCanvas.drawText(rtl("• لا توجد أكواد أعطال إلكترونية مسجلة."), rightEdge - 8f, y + 12f, bodyRightPaint)
+                y += 24f
+            } else {
+                activeCanvas.drawRoundRect(leftEdge, y, rightEdge, y + 22f, 6f, 6f, tableHeaderPaint)
+                activeCanvas.drawText(rtl("وصف العطل"), rightEdge - 10f, y + 15f, boldRightPaint)
+                activeCanvas.drawText(rtl("الكود"), leftEdge + 10f, y + 15f, statusLeftPaint.apply { color = Color.parseColor("#11273C") })
+                y += 24f
+                dtcCodes.forEachIndexed { idx, dtc ->
+                    if (y > PAGE_HEIGHT - 65f) y = openNextDviPage()
+                    if (idx % 2 == 1) {
+                        activeCanvas.drawRect(leftEdge, y, rightEdge, y + 20f, altRowPaint)
+                    }
+                    val desc = TextUtils.ellipsize(
+                        rtl(dtc.description.ifBlank { "بدون وصف إضافي" }),
+                        bodyRightPaint,
+                        fullWidth - 110f,
+                        TextUtils.TruncateAt.END
+                    ).toString()
+                    activeCanvas.drawText(desc, rightEdge - 10f, y + 14f, bodyRightPaint)
+                    activeCanvas.drawText(dtc.code, leftEdge + 10f, y + 14f, codeLeftPaint)
+                    y += 20f
+                }
+                y += 8f
+            }
+
+            // 3. Dedicated Inspection & Body Notes Box
+            if (y > PAGE_HEIGHT - 120f) y = openNextDviPage()
+            activeCanvas.drawText(rtl("ملاحظات الفحص والهيكل"), rightEdge, y, sectionTitlePaint)
+            y += 8f
+            val combinedNotes = buildString {
+                if (order.inspectionNotes.isNotBlank()) {
+                    appendLine(order.inspectionNotes.trim())
+                }
+                if (order.mechanicNotes.isNotBlank()) {
+                    if (isNotEmpty()) appendLine()
+                    append("ملاحظات الفني: ${order.mechanicNotes.trim()}")
+                }
+                if (isEmpty()) {
+                    append("لا توجد ملاحظات إضافية مسجلة.")
+                }
+            }
+            val notesStartY = y
+            val textTopY = notesStartY + 18f
+            val measuredEndY = drawWrappedRightText(
+                canvas = activeCanvas,
+                text = combinedNotes,
+                rightX = rightEdge - 12f,
+                startY = textTopY,
+                maxWidth = fullWidth - 24f,
+                paint = bodyRightPaint
+            )
+            val boxBottom = (measuredEndY + 6f).coerceAtLeast(notesStartY + 46f)
+            activeCanvas.drawRoundRect(leftEdge, notesStartY, rightEdge, boxBottom, 8f, 8f, boxStrokePaint)
+            y = boxBottom + 16f
+
+            // 4. Multi-Point DVI Checklist
+            if (y > PAGE_HEIGHT - 95f) y = openNextDviPage()
+            activeCanvas.drawText(rtl("نتائج فحص النقاط الأساسية (DVI)"), rightEdge, y, sectionTitlePaint)
+            y += 12f
 
             if (dviItems.isEmpty()) {
-                canvas.drawText(rtl("• لم تُسجَّل نقاط فحص DVI بعد."), rightEdge - 8f, y + 12f, bodyRightPaint)
-                y += 28f
+                activeCanvas.drawText(rtl("• لم تُسجَّل نقاط فحص DVI بعد."), rightEdge - 8f, y + 12f, bodyRightPaint)
             } else {
-                dviItems.take(14).forEachIndexed { idx, item ->
-                    if (y < PAGE_HEIGHT - 160f) {
-                        if (idx % 2 == 1) {
-                            canvas.drawRect(leftEdge, y, rightEdge, y + 22f, altRowPaint)
-                        }
-                        val titleLine = if (item.note.isNotBlank()) "${item.title} (${item.note})" else item.title
-                        canvas.drawText(rtl("• $titleLine"), rightEdge - 10f, y + 15f, bodyRightPaint)
-                        statusLeftPaint.color = when (item.condition) {
-                            com.example.model.DviCondition.GOOD -> Color.parseColor("#047857")
-                            com.example.model.DviCondition.ATTENTION -> Color.parseColor("#B45309")
-                            com.example.model.DviCondition.URGENT -> Color.parseColor("#B91C1C")
-                            com.example.model.DviCondition.UNCHECKED -> Color.parseColor("#64748B")
-                        }
-                        canvas.drawText(rtl(item.condition.arabicLabel), leftEdge + 10f, y + 15f, statusLeftPaint)
-                        y += 22f
+                dviItems.forEachIndexed { idx, item ->
+                    if (y > PAGE_HEIGHT - 56f) {
+                        y = openNextDviPage()
                     }
+                    if (idx % 2 == 1) {
+                        activeCanvas.drawRect(leftEdge, y, rightEdge, y + 21f, altRowPaint)
+                    }
+                    val titleLine = if (item.note.isNotBlank()) "${item.title} (${item.note})" else item.title
+                    val ellipsized = TextUtils.ellipsize(
+                        rtl("• $titleLine"),
+                        bodyRightPaint,
+                        fullWidth - 110f,
+                        TextUtils.TruncateAt.END
+                    ).toString()
+                    activeCanvas.drawText(ellipsized, rightEdge - 10f, y + 14f, bodyRightPaint)
+                    statusLeftPaint.color = when (item.condition) {
+                        com.example.model.DviCondition.GOOD -> Color.parseColor("#047857")
+                        com.example.model.DviCondition.ATTENTION -> Color.parseColor("#B45309")
+                        com.example.model.DviCondition.URGENT -> Color.parseColor("#B91C1C")
+                        com.example.model.DviCondition.UNCHECKED -> Color.parseColor("#64748B")
+                    }
+                    activeCanvas.drawText(rtl(item.condition.arabicLabel), leftEdge + 10f, y + 14f, statusLeftPaint)
+                    y += 21f
                 }
             }
 
-            y += 16f
-            canvas.drawText(rtl("ملاحظات فحص الهيكل الخارجي عند الاستلام"), rightEdge, y, sectionTitlePaint)
-            y += 16f
-            if (damageMarkers.isEmpty()) {
-                canvas.drawText(rtl("• الهيكل سليم ولم تُسجَّل ملاحظات خدوش أو صدمات."), rightEdge - 8f, y + 6f, bodyRightPaint)
-                y += 22f
-            } else {
-                damageMarkers.take(8).forEach { marker ->
-                    if (y < PAGE_HEIGHT - 60f) {
-                        val line = "• ${marker.zoneLabel}: ${marker.severity.arabicLabel}" +
-                            if (marker.note.isNotBlank()) " — ${marker.note}" else ""
-                        y = drawWrappedRightText(canvas, rtl(line), rightEdge - 8f, y, fullWidth - 16f, bodyRightPaint)
-                    }
-                }
-            }
+            activeCanvas.drawText(
+                rtl("$workshopName • تقرير الفحص (${order.orderCode}) — صفحة $pageNumber"),
+                rightEdge,
+                PAGE_HEIGHT - 22f,
+                footerPaint
+            )
 
-            document.finishPage(page)
+            document.finishPage(currentPage)
 
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeCode = order.orderCode.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -605,7 +853,160 @@ object InvoicePdfGenerator {
 
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         } finally {
+            runCatching { rawLogoBitmap?.recycle() }
             runCatching { document.close() }
+        }
+    }
+
+    internal fun drawCarBodySchematicOnPdf(
+        canvas: Canvas,
+        boxLeft: Float,
+        boxTop: Float,
+        boxWidth: Float,
+        boxHeight: Float,
+        markers: List<com.example.model.VehicleDamageMarker>,
+        labelTypeface: Typeface
+    ) {
+        val blueprintBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFFFFF") }
+        val blueprintBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        canvas.drawRoundRect(boxLeft, boxTop, boxLeft + boxWidth, boxTop + boxHeight, 8f, 8f, blueprintBg)
+        canvas.drawRoundRect(boxLeft, boxTop, boxLeft + boxWidth, boxTop + boxHeight, 8f, 8f, blueprintBorder)
+
+        val carW = (boxWidth * 0.44f).coerceIn(72f, 96f)
+        val carH = boxHeight * 0.78f
+        val left = boxLeft + (boxWidth - carW) / 2f
+        val top = boxTop + (boxHeight - carH) / 2f
+        val right = left + carW
+        val bottom = top + carH
+        val centerX = boxLeft + boxWidth / 2f
+
+        val tirePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1E293B") }
+        val tireW = carW * 0.11f
+        val tireH = carH * 0.16f
+        val frontTireY = top + carH * 0.15f
+        val rearTireY = bottom - carH * 0.30f
+        canvas.drawRoundRect(left - tireW * 0.55f, frontTireY, left + tireW * 0.45f, frontTireY + tireH, 3f, 3f, tirePaint)
+        canvas.drawRoundRect(right - tireW * 0.45f, frontTireY, right + tireW * 0.55f, frontTireY + tireH, 3f, 3f, tirePaint)
+        canvas.drawRoundRect(left - tireW * 0.55f, rearTireY, left + tireW * 0.45f, rearTireY + tireH, 3f, 3f, tirePaint)
+        canvas.drawRoundRect(right - tireW * 0.45f, rearTireY, right + tireW * 0.55f, rearTireY + tireH, 3f, 3f, tirePaint)
+
+        // Side mirrors
+        val mirrorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#11273C") }
+        val mirrorY = top + carH * 0.32f
+        val mirrorW = carW * 0.11f
+        val mirrorH = carH * 0.055f
+        canvas.drawRoundRect(left - mirrorW * 0.8f, mirrorY, left + mirrorW * 0.2f, mirrorY + mirrorH, 2.5f, 2.5f, mirrorPaint)
+        canvas.drawRoundRect(right - mirrorW * 0.2f, mirrorY, right + mirrorW * 0.8f, mirrorY + mirrorH, 2.5f, 2.5f, mirrorPaint)
+
+        // Body silhouette
+        val bodyPath = Path().apply {
+            moveTo(left + carW * 0.18f, top)
+            lineTo(right - carW * 0.18f, top)
+            quadTo(right, top, right, top + carH * 0.10f)
+            lineTo(right, bottom - carH * 0.08f)
+            quadTo(right, bottom, right - carW * 0.16f, bottom)
+            lineTo(left + carW * 0.16f, bottom)
+            quadTo(left, bottom, left, bottom - carH * 0.08f)
+            lineTo(left, top + carH * 0.10f)
+            quadTo(left, top, left + carW * 0.18f, top)
+            close()
+        }
+        val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E2E8F0") }
+        val bodyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#11273C")
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        canvas.drawPath(bodyPath, bodyFill)
+        canvas.drawPath(bodyPath, bodyStroke)
+
+        // Headlights & Taillights
+        val headlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
+        val taillightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DC2626") }
+        val lightW = carW * 0.18f
+        val lightH = carH * 0.045f
+        canvas.drawRoundRect(left + carW * 0.08f, top + 3f, left + carW * 0.08f + lightW, top + 3f + lightH, 3f, 3f, headlightPaint)
+        canvas.drawRoundRect(right - carW * 0.08f - lightW, top + 3f, right - carW * 0.08f, top + 3f + lightH, 3f, 3f, headlightPaint)
+        canvas.drawRoundRect(left + carW * 0.08f, bottom - lightH - 3f, left + carW * 0.08f + lightW, bottom - 3f, 3f, 3f, taillightPaint)
+        canvas.drawRoundRect(right - carW * 0.08f - lightW, bottom - lightH - 3f, right - carW * 0.08f, bottom - 3f, 3f, 3f, taillightPaint)
+
+        // Windshield
+        val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475569") }
+        val glassStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#11273C")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+        }
+        val windshield = Path().apply {
+            moveTo(left + carW * 0.16f, top + carH * 0.27f)
+            lineTo(right - carW * 0.16f, top + carH * 0.27f)
+            lineTo(right - carW * 0.12f, top + carH * 0.41f)
+            lineTo(left + carW * 0.12f, top + carH * 0.41f)
+            close()
+        }
+        canvas.drawPath(windshield, glassFill)
+        canvas.drawPath(windshield, glassStroke)
+
+        // Roof
+        val roofFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F1F5F9") }
+        canvas.drawRoundRect(left + carW * 0.13f, top + carH * 0.42f, right - carW * 0.13f, top + carH * 0.67f, 6f, 6f, roofFill)
+        canvas.drawRoundRect(left + carW * 0.13f, top + carH * 0.42f, right - carW * 0.13f, top + carH * 0.67f, 6f, 6f, glassStroke)
+
+        // Rear glass
+        val rearGlass = Path().apply {
+            moveTo(left + carW * 0.14f, top + carH * 0.68f)
+            lineTo(right - carW * 0.14f, top + carH * 0.68f)
+            lineTo(right - carW * 0.18f, top + carH * 0.80f)
+            lineTo(left + carW * 0.18f, top + carH * 0.80f)
+            close()
+        }
+        canvas.drawPath(rearGlass, glassFill)
+        canvas.drawPath(rearGlass, glassStroke)
+
+        // Directional labels
+        val dirPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#11273C")
+            textSize = 8.5f
+            typeface = Typeface.create(labelTypeface, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(rtl("المقدمة ▲"), centerX, boxTop + 12f, dirPaint)
+        canvas.drawText(rtl("▼ الخلف"), centerX, boxTop + boxHeight - 4f, dirPaint)
+        canvas.drawText(rtl("يسار"), boxLeft + 20f, boxTop + boxHeight / 2f + 3f, dirPaint)
+        canvas.drawText(rtl("يمين"), boxLeft + boxWidth - 20f, boxTop + boxHeight / 2f + 3f, dirPaint)
+
+        // Damage pins matching VehicleZone coordinates
+        markers.forEach { marker ->
+            val pinColor = when (marker.severity) {
+                com.example.model.DamageSeverity.SCRATCH -> Color.parseColor("#D97706")
+                com.example.model.DamageSeverity.DENT -> Color.parseColor("#E85D04")
+                com.example.model.DamageSeverity.PAINT -> Color.parseColor("#2563EB")
+                com.example.model.DamageSeverity.BROKEN -> Color.parseColor("#DC2626")
+            }
+            val (px, py) = when (marker.zoneId) {
+                com.example.model.VehicleZone.FRONT_BUMPER.zoneId -> centerX to (top + 7f)
+                com.example.model.VehicleZone.HOOD.zoneId -> centerX to (top + carH * 0.17f)
+                com.example.model.VehicleZone.WINDSHIELD.zoneId -> centerX to (top + carH * 0.34f)
+                com.example.model.VehicleZone.ROOF.zoneId -> centerX to (top + carH * 0.54f)
+                com.example.model.VehicleZone.LEFT_SIDE.zoneId -> (left + 3f) to (top + carH * 0.52f)
+                com.example.model.VehicleZone.RIGHT_SIDE.zoneId -> (right - 3f) to (top + carH * 0.52f)
+                com.example.model.VehicleZone.REAR_TRUNK.zoneId -> centerX to (top + carH * 0.86f)
+                com.example.model.VehicleZone.REAR_BUMPER.zoneId -> centerX to (bottom - 7f)
+                else -> centerX to (top + carH / 2f)
+            }
+            val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = pinColor
+                alpha = 70
+            }
+            val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pinColor }
+            canvas.drawCircle(px, py, 9f, haloPaint)
+            canvas.drawCircle(px, py, 5.5f, whitePaint)
+            canvas.drawCircle(px, py, 4f, corePaint)
         }
     }
 

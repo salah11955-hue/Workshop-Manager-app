@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StaffMemberEntity::class,
         SyncLogEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -193,6 +193,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN odometerUnit TEXT NOT NULL DEFAULT 'KM'")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN paymentsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN dtcCodesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN inspectionNotes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN activeTimerStaffName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE repair_orders ADD COLUMN timerLogsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE technicians ADD COLUMN photoPath TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE staff_members ADD COLUMN photoPath TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -203,7 +216,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "workshop_manager.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -85,14 +86,17 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.CustomerEntity
+import com.example.data.local.PaymentRecordsCodec
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
+import com.example.data.local.StaffMemberEntity
 import com.example.data.local.TaskItemsCodec
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
 import com.example.media.PhotoStorageManager
 import com.example.model.DistanceUnit
 import com.example.model.InvoiceCalculator
+import com.example.model.OdometerConverter
 import com.example.model.OrderType
 import com.example.model.PhotoPhase
 import com.example.model.RepairPriority
@@ -104,9 +108,12 @@ import com.example.ui.WorkshopUiState
 import com.example.ui.components.EmptyWorkshopState
 import com.example.ui.components.LicensePlateBadge
 import com.example.ui.components.PriorityBadge
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.StagePipelineIndicator
+import com.example.ui.components.StageTransitionDialog
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.paymentStatusColors
+import com.example.ui.components.rememberCameraCaptureLauncher
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RacingOrange
 import com.example.ui.theme.StatusAmber
@@ -130,7 +137,7 @@ fun RepairsScreen(
     onOrderTypeFilterChange: (OrderType) -> Unit,
     onNewRepairOrder: () -> Unit,
     onSelectOrder: (RepairOrderEntity) -> Unit,
-    onAdvanceStage: (RepairOrderEntity) -> Unit,
+    onAdvanceStage: (RepairOrderEntity, RepairStage, String, String) -> Unit,
     onConvertEstimateToOrder: (RepairOrderEntity) -> Unit,
     onShareCustomerStatus: (RepairOrderEntity) -> Unit,
     modifier: Modifier = Modifier
@@ -159,6 +166,10 @@ fun RepairsScreen(
     val showFinancials = uiState.hasPermission(WorkshopPermission.VIEW_FINANCIALS_INVOICES)
     val canCreateRepairs = uiState.hasPermission(WorkshopPermission.CREATE_EDIT_REPAIRS)
     val canUpdateProgress = uiState.hasPermission(WorkshopPermission.UPDATE_REPAIR_PROGRESS)
+    var stageTransitionOrderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val stageTransitionOrder = remember(uiState.repairOrders, stageTransitionOrderId) {
+        uiState.repairOrders.find { it.id == stageTransitionOrderId }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -260,15 +271,21 @@ fun RepairsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(filtered, key = { it.id }) { order ->
+                    val techPhoto = uiState.technicians.firstOrNull {
+                        it.name.equals(order.technicianName, ignoreCase = true)
+                    }?.photoPath ?: uiState.staffMembers.firstOrNull {
+                        it.fullName.equals(order.technicianName, ignoreCase = true)
+                    }?.photoPath ?: ""
                     RepairOrderCard(
                         order = order,
+                        technicianPhotoPath = techPhoto,
                         currency = uiState.settings.currencyLabel,
                         showFinancials = showFinancials,
                         canCreateRepairs = canCreateRepairs,
                         canAdvanceStage = canUpdateProgress,
                         nowMillis = uiState.nowMillis,
                         onClick = { onSelectOrder(order) },
-                        onAdvance = { onAdvanceStage(order) },
+                        onAdvance = { stageTransitionOrderId = order.id },
                         onConvertEstimate = { onConvertEstimateToOrder(order) },
                         onShareStatus = { onShareCustomerStatus(order) }
                     )
@@ -276,11 +293,28 @@ fun RepairsScreen(
             }
         }
     }
+
+    val pendingOrder = stageTransitionOrder
+    val pendingTargetStage = pendingOrder?.stage?.nextStage()
+    if (pendingOrder != null && pendingTargetStage != null) {
+        StageTransitionDialog(
+            order = pendingOrder,
+            targetStage = pendingTargetStage,
+            technicians = uiState.technicians,
+            staffMembers = uiState.staffMembers,
+            onDismiss = { stageTransitionOrderId = null },
+            onConfirm = { stage, techName, bay ->
+                onAdvanceStage(pendingOrder, stage, techName, bay)
+                stageTransitionOrderId = null
+            }
+        )
+    }
 }
 
 @Composable
 private fun RepairOrderCard(
     order: RepairOrderEntity,
+    technicianPhotoPath: String,
     currency: String,
     showFinancials: Boolean,
     canCreateRepairs: Boolean,
@@ -293,14 +327,18 @@ private fun RepairOrderCard(
 ) {
     val tasks = remember(order.partsJson) { TaskItemsCodec.decode(order.partsJson) }
     val photos = remember(order.photosJson) { PhotoItemsCodec.decode(order.photosJson) }
+    val payments = remember(order.paymentsJson) { PaymentRecordsCodec.decode(order.paymentsJson) }
+    val resolvedPaid = remember(payments, order.paidAmount) {
+        InvoiceCalculator.resolvePaidAmount(payments, order.paidAmount)
+    }
     val doneCount = tasks.count { it.isDone }
-    val totals = remember(tasks, order.laborCost, order.discountAmount, order.taxRatePercent, order.paidAmount) {
+    val totals = remember(tasks, order.laborCost, order.discountAmount, order.taxRatePercent, resolvedPaid) {
         InvoiceCalculator.calculate(
             tasks = tasks,
             laborCost = order.laborCost,
             discountAmount = order.discountAmount,
             taxRatePercent = order.taxRatePercent,
-            paidAmount = order.paidAmount
+            paidAmount = resolvedPaid
         )
     }
     val (payFg, payBg) = paymentStatusColors(totals.computedPaymentStatus)
@@ -370,22 +408,27 @@ private fun RepairOrderCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Engineering, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    ProfileAvatar(
+                        photoPath = technicianPhotoPath,
+                        displayName = order.technicianName.ifBlank { "فني" },
+                        size = 24.dp
+                    )
                     Text(
-                        text = buildString {
-                            append(order.bayNumber.ifBlank { "الورشة" })
-                            if (order.technicianName.isNotBlank()) {
-                                append(" • ")
-                                append(order.technicianName)
-                            }
-                        },
+                        text = "الفني: ${order.technicianName.ifBlank { "غير معين" }} • ${order.bayNumber.ifBlank { "الورشة" }}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (totalTimerMillis > 0L) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (totalTimerMillis > 0L || timerRunning) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(
                                 Icons.Rounded.Timer,
@@ -394,7 +437,11 @@ private fun RepairOrderCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = formatTimerDuration(totalTimerMillis),
+                                text = if (timerRunning) {
+                                    "${formatTimerDuration(totalTimerMillis)} (${order.activeTimerStaffName.ifBlank { order.technicianName.ifBlank { "يعمل" } }})"
+                                } else {
+                                    formatTimerDuration(totalTimerMillis)
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                 color = if (timerRunning) StatusEmerald else MaterialTheme.colorScheme.secondary
                             )
@@ -490,6 +537,7 @@ fun CreateRepairOrderDialog(
     customers: List<CustomerEntity> = emptyList(),
     vehicles: List<VehicleEntity> = emptyList(),
     technicians: List<TechnicianEntity> = emptyList(),
+    staffMembers: List<StaffMemberEntity> = emptyList(),
     existingOrders: List<RepairOrderEntity> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (RepairOrderEntity) -> Unit,
@@ -502,6 +550,7 @@ fun CreateRepairOrderDialog(
     var plateNumber by rememberSaveable { mutableStateOf("") }
     var vinNumber by rememberSaveable { mutableStateOf("") }
     var mileageText by rememberSaveable { mutableStateOf("") }
+    var selectedOdometerUnit by rememberSaveable { mutableStateOf(distanceUnit) }
     var bayNumber by rememberSaveable { mutableStateOf(WorkshopBays.standardBays.first()) }
     var technicianName by rememberSaveable { mutableStateOf("") }
     var issueSummary by rememberSaveable { mutableStateOf("") }
@@ -520,6 +569,19 @@ fun CreateRepairOrderDialog(
     val draftPhotos = remember(draftPhotosJson) { PhotoItemsCodec.decode(draftPhotosJson) }
     val previewPhoto = remember(draftPhotos, previewPhotoId) { draftPhotos.find { it.id == previewPhotoId } }
     val decodedVin = remember(vinNumber) { VinDecoder.decode(vinNumber) }
+    val assigneeOptions = remember(technicians, staffMembers) {
+        val seen = linkedSetOf<String>()
+        buildList<Pair<String, String>> {
+            technicians.filter { it.isActive }.forEach { tech ->
+                val clean = tech.name.trim()
+                if (clean.isNotBlank() && seen.add(clean.lowercase())) add(clean to tech.photoPath)
+            }
+            staffMembers.filter { !it.isSuspended }.forEach { staff ->
+                val clean = staff.fullName.trim()
+                if (clean.isNotBlank() && seen.add(clean.lowercase())) add(clean to staff.photoPath)
+            }
+        }
+    }
     val matchingOpenOrder = remember(
         existingOrders,
         orderType,
@@ -536,6 +598,51 @@ fun CreateRepairOrderDialog(
             customerPhone = customerPhone,
             vehicleMakeModel = vehicleMakeModel
         )
+    }
+
+    val saveSinglePhotoUri: (android.net.Uri, PhotoPhase) -> Unit = { uri, phase ->
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                PhotoStorageManager.savePickedPhoto(context, uri, phase).getOrNull()
+            }
+            if (saved != null) {
+                val current = PhotoItemsCodec.decode(draftPhotosJson)
+                draftPhotosJson = PhotoItemsCodec.encode(current + saved)
+            }
+        }
+    }
+
+    val replacePhotoWithUri: (android.net.Uri) -> Unit = { newUri ->
+        val targetId = replacingPhotoId
+        replacingPhotoId = null
+        if (targetId != null) {
+            scope.launch {
+                val current = PhotoItemsCodec.decode(draftPhotosJson)
+                val target = current.find { it.id == targetId } ?: return@launch
+                val replacement = withContext(Dispatchers.IO) {
+                    PhotoStorageManager.savePickedPhoto(context, newUri, target.phase, target.caption).getOrNull()
+                }
+                if (replacement != null) {
+                    draftPhotosJson = PhotoItemsCodec.encode(
+                        current.map { if (it.id == targetId) replacement else it }
+                    )
+                    if (previewPhotoId == targetId) {
+                        previewPhotoId = replacement.id
+                    }
+                    withContext(Dispatchers.IO) {
+                        PhotoStorageManager.deletePhotoFile(target.filePath)
+                    }
+                }
+            }
+        }
+    }
+
+    val launchAddCamera = rememberCameraCaptureLauncher { uri ->
+        saveSinglePhotoUri(uri, activePickPhase)
+    }
+
+    val launchReplaceCamera = rememberCameraCaptureLauncher { newUri ->
+        replacePhotoWithUri(newUri)
     }
 
     val addPhotosLauncher = rememberLauncherForActivityResult(
@@ -560,27 +667,10 @@ fun CreateRepairOrderDialog(
     val replacePhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { newUri ->
-        val targetId = replacingPhotoId
-        replacingPhotoId = null
-        if (newUri != null && targetId != null) {
-            scope.launch {
-                val current = PhotoItemsCodec.decode(draftPhotosJson)
-                val target = current.find { it.id == targetId } ?: return@launch
-                val replacement = withContext(Dispatchers.IO) {
-                    PhotoStorageManager.savePickedPhoto(context, newUri, target.phase, target.caption).getOrNull()
-                }
-                if (replacement != null) {
-                    draftPhotosJson = PhotoItemsCodec.encode(
-                        current.map { if (it.id == targetId) replacement else it }
-                    )
-                    if (previewPhotoId == targetId) {
-                        previewPhotoId = replacement.id
-                    }
-                    withContext(Dispatchers.IO) {
-                        PhotoStorageManager.deletePhotoFile(target.filePath)
-                    }
-                }
-            }
+        if (newUri != null) {
+            replacePhotoWithUri(newUri)
+        } else {
+            replacingPhotoId = null
         }
     }
 
@@ -635,7 +725,14 @@ fun CreateRepairOrderDialog(
                                         vehicleMakeModel = v.makeModel
                                         plateNumber = v.plateNumber
                                         vinNumber = v.vinNumber
-                                        if (v.lastMileageKm > 0) mileageText = v.lastMileageKm.toString()
+                                        if (v.lastMileageKm > 0) {
+                                            val displayMileage = OdometerConverter.convert(
+                                                v.lastMileageKm,
+                                                DistanceUnit.KM,
+                                                selectedOdometerUnit
+                                            )
+                                            mileageText = displayMileage.toString()
+                                        }
                                     }
                                     validationError = null
                                 },
@@ -662,28 +759,50 @@ fun CreateRepairOrderDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = vinNumber,
-                        onValueChange = { input ->
-                            vinNumber = input.uppercase()
-                            val d = VinDecoder.decode(input)
-                            if (d != null && vehicleMakeModel.isBlank()) {
-                                vehicleMakeModel = d.summaryLabel
-                            }
-                        },
-                        label = { Text("الشاسيه VIN") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.3f)
-                    )
+                OutlinedTextField(
+                    value = vinNumber,
+                    onValueChange = { input ->
+                        vinNumber = input.uppercase()
+                        val d = VinDecoder.decode(input)
+                        if (d != null && vehicleMakeModel.isBlank()) {
+                            vehicleMakeModel = d.summaryLabel
+                        }
+                    },
+                    label = { Text("رقم الشاسيه (VIN)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     OutlinedTextField(
                         value = mileageText,
-                        onValueChange = { mileageText = it },
-                        label = { Text("العداد (${distanceUnit.shortLabel})") },
+                        onValueChange = { mileageText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("قراءة العداد (${selectedOdometerUnit.shortLabel})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .testTag("create_mileage_input")
                     )
+                    DistanceUnit.entries.forEach { unit ->
+                        FilterChip(
+                            selected = selectedOdometerUnit == unit,
+                            onClick = {
+                                if (selectedOdometerUnit != unit) {
+                                    val curr = mileageText.toIntOrNull() ?: 0
+                                    if (curr > 0) {
+                                        mileageText = OdometerConverter.convert(curr, selectedOdometerUnit, unit).toString()
+                                    }
+                                    selectedOdometerUnit = unit
+                                }
+                            },
+                            label = { Text(unit.shortLabel) },
+                            modifier = Modifier.testTag("create_odometer_unit_${unit.name}")
+                        )
+                    }
                 }
                 if (decodedVin != null) {
                     StatusBadgePill(
@@ -753,16 +872,23 @@ fun CreateRepairOrderDialog(
                     }
                 }
 
-                if (technicians.isNotEmpty()) {
+                if (assigneeOptions.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        technicians.forEach { tech ->
+                        assigneeOptions.forEach { (name, photo) ->
                             FilterChip(
-                                selected = technicianName == tech.name,
-                                onClick = { technicianName = tech.name },
-                                label = { Text(tech.name) }
+                                selected = technicianName.equals(name, ignoreCase = true),
+                                onClick = { technicianName = name },
+                                leadingIcon = {
+                                    ProfileAvatar(
+                                        photoPath = photo,
+                                        displayName = name,
+                                        size = 20.dp
+                                    )
+                                },
+                                label = { Text(name) }
                             )
                         }
                     }
@@ -819,41 +945,38 @@ fun CreateRepairOrderDialog(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            activePickPhase = PhotoPhase.BEFORE
-                            addPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("create_pick_body_photos")
+                    listOf(PhotoPhase.BEFORE, PhotoPhase.ODOMETER, PhotoPhase.FUEL_GAUGE).forEach { phase ->
+                        FilterChip(
+                            selected = activePickPhase == phase,
+                            onClick = { activePickPhase = phase },
+                            label = { Text(phase.shortLabel, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = launchAddCamera,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("create_camera_photo_btn")
                     ) {
-                        Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp), tint = RacingOrange)
+                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp), tint = RacingOrange)
                         Spacer(Modifier.width(4.dp))
-                        Text("صور السيارة", style = MaterialTheme.typography.labelSmall)
+                        Text("التقاط بالكاميرا", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = {
-                            activePickPhase = PhotoPhase.ODOMETER
                             addPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("create_pick_odometer_photo")
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("create_pick_body_photos")
                     ) {
-                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusBlue)
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusBlue)
                         Spacer(Modifier.width(4.dp))
-                        Text("صورة العداد", style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            activePickPhase = PhotoPhase.FUEL_GAUGE
-                            addPhotosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("create_pick_fuel_photo")
-                    ) {
-                        Icon(Icons.Rounded.LocalGasStation, contentDescription = null, modifier = Modifier.size(16.dp), tint = StatusEmerald)
-                        Spacer(Modifier.width(4.dp))
-                        Text("مؤشر الوقود", style = MaterialTheme.typography.labelSmall)
+                        Text("من المعرض", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
@@ -936,7 +1059,8 @@ fun CreateRepairOrderDialog(
                         plateNumber = plateNumber.trim(),
                         vinNumber = vinNumber.trim().uppercase(),
                         mileageKm = km,
-                        nextServiceKm = if (km > 0) km + distanceUnit.defaultServiceInterval else 0,
+                        nextServiceKm = if (km > 0) km + selectedOdometerUnit.defaultServiceInterval else 0,
+                        odometerUnit = selectedOdometerUnit,
                         bayNumber = bayNumber,
                         technicianName = technicianName.trim(),
                         stage = if (orderType == OrderType.ESTIMATE) RepairStage.DIAGNOSIS else RepairStage.INTAKE,
@@ -1058,17 +1182,30 @@ fun CreateRepairOrderDialog(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxWidth().height(340.dp)
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(
+                            onClick = {
+                                replacingPhotoId = photo.id
+                                launchReplaceCamera()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("كاميرا", style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
                             onClick = {
                                 replacingPhotoId = photo.id
                                 replacePhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("تغيير الصورة")
+                            Text("المعرض", style = MaterialTheme.typography.labelMedium)
                         }
                         OutlinedButton(
                             onClick = {
@@ -1079,11 +1216,12 @@ fun CreateRepairOrderDialog(
                                     PhotoStorageManager.deletePhotoFile(photo.filePath)
                                 }
                             },
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(0.8f)
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("حذف", color = Color(0xFFF87171))
+                            Spacer(Modifier.width(3.dp))
+                            Text("حذف", color = Color(0xFFF87171), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

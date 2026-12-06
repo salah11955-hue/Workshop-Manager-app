@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.model.AppointmentStatus
+import com.example.model.DistanceUnit
 import com.example.model.ExpenseCategory
 import com.example.model.OrderType
 import com.example.model.PaymentStatus
@@ -76,7 +77,14 @@ data class RepairOrderEntity(
     val damageMarkersJson: String = "[]",
     val activeTimerStartedAt: Long? = null,
     val trackedWorkMillis: Long = 0L,
-    val partsCostTotal: Double = 0.0
+    val partsCostTotal: Double = 0.0,
+    // v5 fields: Odometer unit, multi-payments, DTC fault codes, inspection notes, timer owner/sessions
+    val odometerUnit: DistanceUnit = DistanceUnit.KM,
+    val paymentsJson: String = "[]",
+    val dtcCodesJson: String = "[]",
+    val inspectionNotes: String = "",
+    val activeTimerStaffName: String = "",
+    val timerLogsJson: String = "[]"
 )
 
 @Entity(
@@ -160,6 +168,7 @@ data class TechnicianEntity(
     val phone: String = "",
     val hourlyCost: Double = 0.0,
     val isActive: Boolean = true,
+    val photoPath: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false
 )
@@ -193,6 +202,7 @@ data class StaffMemberEntity(
     val password: String = "",
     val permissionsJson: String = "[]",
     val isSuspended: Boolean = false,
+    val photoPath: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false

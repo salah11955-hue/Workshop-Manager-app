@@ -37,11 +37,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -118,6 +120,7 @@ import com.example.ui.screens.AppointmentsScreen
 import com.example.ui.screens.BaysAndHistoryScreen
 import com.example.ui.screens.CreateRepairOrderDialog
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.FinanceAndInvoicesScreen
 import com.example.ui.screens.RepairOrderDetailSheet
 import com.example.ui.screens.RepairsScreen
 import com.example.ui.screens.SyncAndSettingsScreen
@@ -308,6 +311,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
         WorkshopTab.BAYS -> stringResource(R.string.bays_title)
         WorkshopTab.APPOINTMENTS -> stringResource(R.string.nav_appointments)
         WorkshopTab.REPAIRS -> stringResource(R.string.nav_repairs)
+        WorkshopTab.FINANCE -> stringResource(R.string.finance_title)
         WorkshopTab.SYNC -> stringResource(R.string.nav_sync)
     }
 
@@ -407,7 +411,9 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 label = {
                                     Text(
                                         text = tabLabel(tab),
+                                        style = MaterialTheme.typography.labelSmall,
                                         maxLines = 1,
+                                        softWrap = false,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
@@ -507,7 +513,9 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 },
                                 onOpenNewRepair = { showNewRepairDialog = true },
                                 onOpenRepairDetail = { selectedRepairOrderId = it.id },
-                                onAdvanceRepairStage = { viewModel.advanceRepairStage(it) },
+                                onAdvanceRepairStage = { order, stage, techName, bay ->
+                                    viewModel.setRepairStage(order, stage, techName, bay)
+                                },
                                 onConvertAppointment = { handleConvertAppointment(it) },
                                 onShareReminder = { viewModel.shareMaintenanceReminder(it) },
                                 onQuickShareSync = { viewModel.shareSyncViaQuickShareOrBluetooth() },
@@ -531,8 +539,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 onSeedDefaults = { viewModel.seedHyundaiFordDefaults() },
                                 onSaveTechnician = { viewModel.saveTechnician(it) },
                                 onDeleteTechnician = { viewModel.deleteTechnician(it) },
-                                onSaveExpense = { viewModel.saveExpense(it) },
-                                onDeleteExpense = { viewModel.deleteExpense(it) },
+                                onOpenFinanceScreen = { currentTab = WorkshopTab.FINANCE },
                                 modifier = contentModifier
                             )
                         }
@@ -565,9 +572,22 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 onOrderTypeFilterChange = { viewModel.setOrderTypeFilter(it) },
                                 onNewRepairOrder = { showNewRepairDialog = true },
                                 onSelectOrder = { selectedRepairOrderId = it.id },
-                                onAdvanceStage = { viewModel.advanceRepairStage(it) },
+                                onAdvanceStage = { order, stage, techName, bay ->
+                                    viewModel.setRepairStage(order, stage, techName, bay)
+                                },
                                 onConvertEstimateToOrder = { viewModel.convertEstimateToOrder(it) },
                                 onShareCustomerStatus = { viewModel.shareCustomerStatus(it) },
+                                modifier = contentModifier
+                            )
+                        }
+                        WorkshopTab.FINANCE -> {
+                            FinanceAndInvoicesScreen(
+                                uiState = uiState,
+                                onOpenOrder = { selectedRepairOrderId = it.id },
+                                onReprintInvoicePdf = { viewModel.generateAndShareInvoicePdf(it) },
+                                onReprintDviPdf = { viewModel.generateAndShareDviPdf(it) },
+                                onSaveExpense = { viewModel.saveExpense(it) },
+                                onDeleteExpense = { viewModel.deleteExpense(it) },
                                 modifier = contentModifier
                             )
                         }
@@ -624,6 +644,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             customers = uiState.customers,
             vehicles = uiState.vehicles,
             technicians = uiState.technicians,
+            staffMembers = uiState.staffMembers,
             existingOrders = uiState.repairOrders,
             onDismiss = { showNewRepairDialog = false },
             onSave = { order ->
@@ -740,11 +761,29 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             activePermissions = uiState.activePermissions,
             inventoryParts = uiState.inventoryParts,
             servicePackages = uiState.servicePackages,
+            technicians = uiState.technicians,
+            staffMembers = uiState.staffMembers,
             nowMillis = uiState.nowMillis,
             vehicleVisitCount = selectedVehicleVisitCount,
             onDismiss = { selectedRepairOrderId = null },
-            onSetStage = { stage -> viewModel.setRepairStage(selectedRepairOrder, stage) },
-            onToggleWorkTimer = { viewModel.toggleWorkTimer(selectedRepairOrder) },
+            onSetStage = { stage, techName, bay ->
+                viewModel.setRepairStage(selectedRepairOrder, stage, techName, bay)
+            },
+            onUpdateTechnicianAndBay = { techName, bay ->
+                viewModel.updateOrderTechnicianAndBay(selectedRepairOrder, techName, bay)
+            },
+            onToggleWorkTimer = { techName ->
+                viewModel.toggleWorkTimer(selectedRepairOrder, techName)
+            },
+            onAddOrderPayment = { amount, method, note ->
+                viewModel.addOrderPayment(selectedRepairOrder, amount, method, note)
+            },
+            onRemoveOrderPayment = { paymentId ->
+                viewModel.removeOrderPayment(selectedRepairOrder, paymentId)
+            },
+            onConvertOdometerUnit = { currM, currN, unit, onConverted ->
+                viewModel.convertOrderOdometerUnit(selectedRepairOrder, currM, currN, unit, onConverted)
+            },
             onConvertEstimateToOrder = { viewModel.convertEstimateToOrder(selectedRepairOrder) },
             onToggleTask = { taskId -> viewModel.toggleTaskDone(selectedRepairOrder, taskId) },
             onAddTask = { title, cost -> viewModel.addTaskItem(selectedRepairOrder, title, cost) },
@@ -764,11 +803,11 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
             onRemovePhoto = { photoId ->
                 viewModel.removeInspectionPhoto(selectedRepairOrder, photoId)
             },
-            onSaveDviAndDamage = { items, markers ->
-                viewModel.saveDviAndDamage(selectedRepairOrder, items, markers)
+            onSaveDviAndDamage = { items, markers, dtcCodes, inspectionNotes ->
+                viewModel.saveDviAndDamage(selectedRepairOrder, items, markers, dtcCodes, inspectionNotes)
             },
             onGenerateDviPdf = { viewModel.generateAndShareDviPdf(selectedRepairOrder) },
-            onSaveBillingAndDetails = { notes, labor, discount, tax, paid, vin, mileage, nextKm, warranty ->
+            onSaveBillingAndDetails = { notes, labor, discount, tax, paid, vin, mileage, nextKm, warranty, unit, techName ->
                 viewModel.updateOrderBillingAndDetails(
                     order = selectedRepairOrder,
                     notes = notes,
@@ -779,7 +818,9 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                     vinNumber = vin,
                     mileageKm = mileage,
                     nextServiceKm = nextKm,
-                    warrantyDays = warranty
+                    warrantyDays = warranty,
+                    odometerUnit = unit,
+                    technicianName = techName
                 )
             },
             onGeneratePdfInvoice = { viewModel.generateAndShareInvoicePdf(selectedRepairOrder) },
@@ -926,6 +967,7 @@ private fun tabLabel(tab: WorkshopTab): String = when (tab) {
     WorkshopTab.BAYS -> stringResource(R.string.nav_bays)
     WorkshopTab.APPOINTMENTS -> stringResource(R.string.nav_appointments)
     WorkshopTab.REPAIRS -> stringResource(R.string.nav_repairs)
+    WorkshopTab.FINANCE -> stringResource(R.string.nav_finance)
     WorkshopTab.SYNC -> stringResource(R.string.nav_sync)
 }
 
@@ -934,5 +976,6 @@ private fun tabIcon(tab: WorkshopTab, selected: Boolean) = when (tab) {
     WorkshopTab.BAYS -> if (selected) Icons.Rounded.DirectionsCar else Icons.Outlined.DirectionsCar
     WorkshopTab.APPOINTMENTS -> if (selected) Icons.Rounded.CalendarMonth else Icons.Outlined.CalendarMonth
     WorkshopTab.REPAIRS -> if (selected) Icons.Rounded.Build else Icons.Outlined.Build
+    WorkshopTab.FINANCE -> if (selected) Icons.Rounded.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet
     WorkshopTab.SYNC -> if (selected) Icons.Rounded.Sync else Icons.Outlined.Sync
 }

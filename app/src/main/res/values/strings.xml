@@ -4,10 +4,12 @@
     <string name="nav_bays">العمليات</string>
     <string name="nav_appointments">المواعيد</string>
     <string name="nav_repairs">الإصلاحات</string>
+    <string name="nav_finance">المالية</string>
     <string name="nav_sync">المزامنة</string>
 
     <string name="dashboard_title">ورشة الصيانة</string>
     <string name="bays_title">العمليات والمخزون والعملاء</string>
+    <string name="finance_title">الأرباح والمصروفات والفواتير</string>
     <string name="dashboard_subtitle">متابعة فورية للمواعيد وحالة السيارات</string>
     <string name="stat_active_repairs">قيد الإصلاح</string>
     <string name="stat_ready_pickup">جاهز للتسليم</string>

@@ -98,6 +98,8 @@ import com.example.model.DistanceUnit
 import com.example.model.SyncDirection
 import com.example.model.SyncMergeMode
 import com.example.model.SyncScope
+import com.example.ui.components.AvatarPickerRow
+import com.example.ui.components.ProfileAvatar
 import com.example.model.UserRole
 import com.example.model.WorkshopPermission
 import com.example.model.WorkshopSettings
@@ -551,6 +553,13 @@ fun SyncAndSettingsScreen(
                                             onSwitchToStaff(staff, "")
                                         }
                                     },
+                                    leadingIcon = {
+                                        ProfileAvatar(
+                                            photoPath = staff.photoPath,
+                                            displayName = staff.fullName,
+                                            size = 20.dp
+                                        )
+                                    },
                                     label = {
                                         Text(
                                             if (staff.isSuspended) "${staff.fullName} (معلّق)"
@@ -759,9 +768,14 @@ fun SyncAndSettingsScreen(
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            ProfileAvatar(
+                                                photoPath = staff.photoPath,
+                                                displayName = staff.fullName,
+                                                size = 42.dp
+                                            )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = staff.fullName,
@@ -1233,6 +1247,7 @@ private fun StaffMemberEditorDialog(
     val key = initial?.id ?: -1L
     var fullName by rememberSaveable(key) { mutableStateOf(initial?.fullName ?: "") }
     var phone by rememberSaveable(key) { mutableStateOf(initial?.phone ?: "") }
+    var photoPath by rememberSaveable(key) { mutableStateOf(initial?.photoPath ?: "") }
     var role by rememberSaveable(key) { mutableStateOf(initial?.role ?: UserRole.TECHNICIAN) }
     var password by rememberSaveable(key) { mutableStateOf(initial?.password ?: "") }
     var confirmPassword by rememberSaveable(key) { mutableStateOf(initial?.password ?: "") }
@@ -1252,7 +1267,7 @@ private fun StaffMemberEditorDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = true),
         title = {
-            Text(if (initial == null) "إضافة موظف جديد وتحديد الصلاحيات" else "تعديل صلاحيات ${initial.fullName}")
+            Text(if (initial == null) "إضافة موظف جديد وتحديد الصلاحيات" else "تعديل بيانات وصلاحيات ${initial.fullName}")
         },
         text = {
             Column(
@@ -1261,6 +1276,13 @@ private fun StaffMemberEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                AvatarPickerRow(
+                    photoPath = photoPath,
+                    displayName = fullName.ifBlank { "موظف" },
+                    onPhotoSaved = { photoPath = it },
+                    onClearPhoto = { photoPath = "" },
+                    testTagPrefix = "staff"
+                )
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it; validationError = null },
@@ -1388,6 +1410,7 @@ private fun StaffMemberEditorDialog(
                         fullName = fullName.trim(),
                         phone = phone.trim(),
                         role = role,
+                        photoPath = photoPath,
                         password = if (initial == null) password.trim() else initial.password,
                         permissionsJson = PermissionsCodec.encode(selectedPermissions.toList())
                     )

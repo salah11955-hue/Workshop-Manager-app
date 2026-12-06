@@ -44,6 +44,13 @@ enum class PaymentStatus(val arabicLabel: String) {
     PAID("مدفوع بالكامل")
 }
 
+enum class PaymentMethod(val arabicLabel: String) {
+    CASH("نقدي"),
+    CARD_MADA("شبكة / مدى"),
+    BANK_TRANSFER("تحويل بنكي"),
+    OTHER("أخرى")
+}
+
 enum class PhotoPhase(val arabicLabel: String, val shortLabel: String) {
     BEFORE("قبل الإصلاح / الهيكل", "هيكل / استلام"),
     ODOMETER("صورة العداد", "العداد"),
@@ -203,6 +210,47 @@ data class ServicePackageItemDto(
     val unitCostBasis: Double = 0.0
 )
 
+@JsonClass(generateAdapter = true)
+data class PaymentRecord(
+    val id: String,
+    val amount: Double,
+    val method: PaymentMethod = PaymentMethod.CASH,
+    val note: String = "",
+    val recordedAt: Long = System.currentTimeMillis(),
+    val recordedBy: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class DtcCodeItem(
+    val id: String,
+    val code: String,
+    val description: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class WorkTimerSession(
+    val id: String,
+    val technicianName: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    val durationMillis: Long
+)
+
+object OdometerConverter {
+    const val KM_PER_MILE = 1.60934
+
+    fun convert(value: Int, from: DistanceUnit, to: DistanceUnit): Int {
+        if (value <= 0 || from == to) return value.coerceAtLeast(0)
+        return when {
+            from == DistanceUnit.KM && to == DistanceUnit.MILES ->
+                kotlin.math.round(value / KM_PER_MILE).toInt().coerceAtLeast(1)
+            from == DistanceUnit.MILES && to == DistanceUnit.KM ->
+                kotlin.math.round(value * KM_PER_MILE).toInt().coerceAtLeast(1)
+            else -> value
+        }
+    }
+}
+
 object DefaultDviChecklist {
     fun standardPoints(): List<DviCheckItem> = listOf(
         DviCheckItem("dvi_oil", "المحرك والسوائل", "زيت المحرك والفلتر"),
@@ -278,6 +326,14 @@ object InvoiceCalculator {
             computedPaymentStatus = status,
             partsCostBasis = costBasis
         )
+    }
+
+    fun resolvePaidAmount(payments: List<PaymentRecord>, legacyPaidAmount: Double): Double {
+        return if (payments.isNotEmpty()) {
+            payments.sumOf { it.amount.coerceAtLeast(0.0) }
+        } else {
+            legacyPaidAmount.coerceAtLeast(0.0)
+        }
     }
 }
 

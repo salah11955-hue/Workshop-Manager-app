@@ -59,15 +59,18 @@ object WorkshopSyncManager {
         order: RepairOrderEntity,
         workshopName: String,
         currency: String,
-        distanceUnit: DistanceUnit = DistanceUnit.KM
+        distanceUnit: DistanceUnit = order.odometerUnit
     ): Intent {
+        val resolvedUnit = order.odometerUnit
         val tasks = TaskItemsCodec.decode(order.partsJson)
+        val payments = com.example.data.local.PaymentRecordsCodec.decode(order.paymentsJson)
+        val resolvedPaid = InvoiceCalculator.resolvePaidAmount(payments, order.paidAmount)
         val totals = InvoiceCalculator.calculate(
             tasks = tasks,
             laborCost = order.laborCost,
             discountAmount = order.discountAmount,
             taxRatePercent = order.taxRatePercent,
-            paidAmount = order.paidAmount
+            paidAmount = resolvedPaid
         )
         val doneCount = tasks.count { it.isDone }
         val message = buildString {
@@ -80,7 +83,7 @@ object WorkshopSyncManager {
                 appendLine("الفني المسؤول: ${order.technicianName} (${order.bayNumber})")
             }
             if (order.mileageKm > 0) {
-                appendLine("قراءة العداد: ${order.mileageKm} ${distanceUnit.shortLabel}")
+                appendLine("قراءة العداد: ${order.mileageKm} ${resolvedUnit.shortLabel}")
             }
             if (tasks.isNotEmpty()) {
                 appendLine("الأعمال المنجزة: $doneCount من ${tasks.size}")
@@ -90,12 +93,15 @@ object WorkshopSyncManager {
             }
             if (totals.grandTotal > 0.0) {
                 appendLine("الإجمالي شامل الضريبة: ${String.format(Locale.US, "%.0f", totals.grandTotal)} $currency")
+                if (totals.paidAmount > 0.0) {
+                    appendLine("المدفوع: ${String.format(Locale.US, "%.0f", totals.paidAmount)} $currency")
+                }
                 if (totals.remainingAmount > 0.0) {
                     appendLine("المبلغ المتبقي: ${String.format(Locale.US, "%.0f", totals.remainingAmount)} $currency")
                 }
             }
             if (order.nextServiceKm > 0) {
-                appendLine("تنبيه الصيانة القادمة عند: ${order.nextServiceKm} ${distanceUnit.shortLabel}")
+                appendLine("تنبيه الصيانة القادمة عند: ${order.nextServiceKm} ${resolvedUnit.shortLabel}")
             }
         }
         val intent = Intent(Intent.ACTION_SEND).apply {

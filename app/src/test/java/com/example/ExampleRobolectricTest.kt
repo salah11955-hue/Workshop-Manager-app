@@ -350,6 +350,255 @@ class ExampleRobolectricTest {
       db.close()
     }
   }
+
+  @Test
+  fun `repository converts odometer unit on saved order and OdometerConverter roundtrips`() = runBlocking {
+    val miles = com.example.model.OdometerConverter.convert(
+      value = 160_934,
+      from = com.example.model.DistanceUnit.KM,
+      to = com.example.model.DistanceUnit.MILES
+    )
+    assertEquals(100_000, miles)
+
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+      val orderId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "عبدالله",
+          customerPhone = "0501231234",
+          vehicleMakeModel = "فورد إكسبلورر",
+          plateNumber = "أ ب ت 1122",
+          mileageKm = 160_934,
+          nextServiceKm = 170_934,
+          odometerUnit = com.example.model.DistanceUnit.KM,
+          issueSummary = "صيانة دورية"
+        )
+      )
+      val saved = repo.activeRepairOrders.first().first { it.id == orderId }
+      val (newMileage, newNext) = repo.convertOrderOdometerUnit(
+        order = saved,
+        currentMileage = saved.mileageKm,
+        currentNextService = saved.nextServiceKm,
+        targetUnit = com.example.model.DistanceUnit.MILES
+      )
+      assertEquals(100_000, newMileage)
+      assertEquals(106_214, newNext)
+
+      val updated = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(com.example.model.DistanceUnit.MILES, updated.odometerUnit)
+      assertEquals(100_000, updated.mileageKm)
+      assertEquals(106_214, updated.nextServiceKm)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `repository supports multiple partial payments and migrates legacy paidAmount`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+      val orderId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "ناصر",
+          customerPhone = "0509876543",
+          vehicleMakeModel = "هيونداي سوناتا",
+          plateNumber = "ح م د 2020",
+          issueSummary = "توضيب قير",
+          laborCost = 1000.0,
+          taxRatePercent = 0.0,
+          paidAmount = 200.0
+        )
+      )
+      var order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(com.example.model.PaymentStatus.PARTIAL, order.paymentStatus)
+
+      repo.addOrderPayment(
+        order = order,
+        amount = 300.0,
+        method = com.example.model.PaymentMethod.CARD_MADA,
+        note = "دفعة ثانية",
+        recordedBy = "سعيد"
+      )
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      val paymentsAfterAdd = com.example.data.local.PaymentRecordsCodec.decode(order.paymentsJson)
+      assertEquals(2, paymentsAfterAdd.size)
+      assertEquals(500.0, order.paidAmount, 0.01)
+      assertEquals(com.example.model.PaymentStatus.PARTIAL, order.paymentStatus)
+
+      repo.addOrderPayment(
+        order = order,
+        amount = 500.0,
+        method = com.example.model.PaymentMethod.BANK_TRANSFER,
+        note = "سداد نهائي",
+        recordedBy = "سعيد"
+      )
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(1000.0, order.paidAmount, 0.01)
+      assertEquals(com.example.model.PaymentStatus.PAID, order.paymentStatus)
+
+      val secondPaymentId = paymentsAfterAdd[1].id
+      repo.removeOrderPayment(order, secondPaymentId)
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(700.0, order.paidAmount, 0.01)
+      assertEquals(com.example.model.PaymentStatus.PARTIAL, order.paymentStatus)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun `repository stage transition updates technician and bay and logs work timer sessions`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+      val orderId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "فيصل",
+          customerPhone = "0552223344",
+          vehicleMakeModel = "فورد توروس",
+          plateNumber = "ع س ص 4040",
+          bayNumber = "رافعة 1",
+          technicianName = "أحمد",
+          stage = RepairStage.INTAKE,
+          issueSummary = "فحص كمبيوتر"
+        )
+      )
+      var order = repo.activeRepairOrders.first().first { it.id == orderId }
+
+      repo.toggleWorkTimer(order, technicianName = "خالد الميكانيكي")
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertNotNull(order.activeTimerStartedAt)
+      assertEquals("خالد الميكانيكي", order.activeTimerStaffName)
+
+      repo.toggleWorkTimer(order)
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(null, order.activeTimerStartedAt)
+      assertEquals("", order.activeTimerStaffName)
+      val firstSessions = com.example.data.local.WorkTimerSessionsCodec.decode(order.timerLogsJson)
+      assertEquals(1, firstSessions.size)
+      assertEquals("خالد الميكانيكي", firstSessions.first().technicianName)
+
+      repo.updateRepairStage(
+        order = order,
+        newStage = RepairStage.IN_PROGRESS,
+        technicianName = "سامي الكهربائي",
+        bayNumber = "قسم الكهرباء"
+      )
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(RepairStage.IN_PROGRESS, order.stage)
+      assertEquals("سامي الكهربائي", order.technicianName)
+      assertEquals("قسم الكهرباء", order.bayNumber)
+
+      repo.toggleWorkTimer(order, technicianName = "سامي الكهربائي")
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      repo.updateRepairStage(order, RepairStage.DELIVERED)
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      assertEquals(RepairStage.DELIVERED, order.stage)
+      assertEquals(null, order.activeTimerStartedAt)
+      assertEquals(2, com.example.data.local.WorkTimerSessionsCodec.decode(order.timerLogsJson).size)
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  fun `repository saves dtc codes and notes and renders car body schematic with damage pins`() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      val repo = WorkshopRepository(db)
+      val orderId = repo.saveRepairOrder(
+        RepairOrderEntity(
+          orderCode = "",
+          customerName = "طارق",
+          customerPhone = "0553334455",
+          vehicleMakeModel = "هيونداي إلنترا 2023",
+          plateNumber = "ر ق ط 7070",
+          technicianName = "فهد الفني",
+          issueSummary = "فحص لمبة المكينة والهيكل",
+          laborCost = 200.0,
+          partsJson = TaskItemsCodec.encode(
+            listOf(RepairTaskItem("p1", "حساس شكمان خلفي", cost = 320.0, isDone = true))
+          )
+        )
+      )
+      var order = repo.activeRepairOrders.first().first { it.id == orderId }
+      repo.addOrderPayment(order, 250.0, com.example.model.PaymentMethod.CASH, "دفعة استلام", "طارق الاستقبال")
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+
+      val markers = listOf(
+        com.example.model.VehicleDamageMarker(
+          id = "m1",
+          zoneId = com.example.model.VehicleZone.FRONT_BUMPER.zoneId,
+          zoneLabel = com.example.model.VehicleZone.FRONT_BUMPER.arabicLabel,
+          severity = com.example.model.DamageSeverity.BROKEN,
+          note = "كسر بالصدام الأمامي"
+        ),
+        com.example.model.VehicleDamageMarker(
+          id = "m2",
+          zoneId = com.example.model.VehicleZone.REAR_TRUNK.zoneId,
+          zoneLabel = com.example.model.VehicleZone.REAR_TRUNK.arabicLabel,
+          severity = com.example.model.DamageSeverity.PAINT,
+          note = "رش بالشنطة"
+        )
+      )
+      repo.updateRepairDviAndDamage(
+        order = order,
+        dviItems = com.example.model.DefaultDviChecklist.standardPoints(),
+        damageMarkers = markers,
+        dtcCodes = listOf(
+          com.example.model.DtcCodeItem("d1", "P0420", "انخفاض كفاءة دبة التلوث")
+        ),
+        inspectionNotes = "المركبة سليمة ميكانيكياً ويوصى بفحص الحساس."
+      )
+      order = repo.activeRepairOrders.first().first { it.id == orderId }
+      val decodedDtc = com.example.data.local.DtcCodesCodec.decode(order.dtcCodesJson)
+      assertEquals(1, decodedDtc.size)
+      assertEquals("P0420", decodedDtc.first().code)
+      assertEquals("المركبة سليمة ميكانيكياً ويوصى بفحص الحساس.", order.inspectionNotes)
+
+      val payments = com.example.data.local.PaymentRecordsCodec.decode(order.paymentsJson)
+      assertEquals(250.0, com.example.model.InvoiceCalculator.resolvePaidAmount(payments, order.paidAmount), 0.01)
+
+      // Render top-down car body schematic onto an ARGB bitmap canvas
+      val bitmap = Bitmap.createBitmap(260, 220, Bitmap.Config.ARGB_8888)
+      bitmap.eraseColor(Color.TRANSPARENT)
+      val canvas = android.graphics.Canvas(bitmap)
+      InvoicePdfGenerator.drawCarBodySchematicOnPdf(
+        canvas = canvas,
+        boxLeft = 10f,
+        boxTop = 10f,
+        boxWidth = 240f,
+        boxHeight = 200f,
+        markers = markers,
+        labelTypeface = android.graphics.Typeface.DEFAULT
+      )
+      val pixels = IntArray(bitmap.width * bitmap.height)
+      bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+      val drawnPixels = pixels.count { Color.alpha(it) > 0 }
+      assertTrue("Expected car schematic to render onto canvas", drawnPixels > 500)
+    } finally {
+      db.close()
+    }
+  }
 }
+
 
 

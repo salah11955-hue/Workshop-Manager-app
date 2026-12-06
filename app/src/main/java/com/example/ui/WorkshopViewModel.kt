@@ -10,6 +10,7 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.InventoryPartEntity
+import com.example.data.local.PaymentRecordsCodec
 import com.example.data.local.PermissionsCodec
 import com.example.data.local.PhotoItemsCodec
 import com.example.data.local.RepairOrderEntity
@@ -24,9 +25,11 @@ import com.example.invoice.InvoicePdfGenerator
 import com.example.media.PhotoStorageManager
 import com.example.model.AppointmentStatus
 import com.example.model.DistanceUnit
+import com.example.model.DtcCodeItem
 import com.example.model.DviCheckItem
 import com.example.model.InvoiceCalculator
 import com.example.model.OrderType
+import com.example.model.PaymentMethod
 import com.example.model.PhotoPhase
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
@@ -331,23 +334,105 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun advanceRepairStage(order: RepairOrderEntity) {
+    fun advanceRepairStage(
+        order: RepairOrderEntity,
+        technicianName: String? = null,
+        bayNumber: String? = null
+    ) {
         val next = order.stage.nextStage() ?: return
-        setRepairStage(order, next)
+        setRepairStage(order, next, technicianName, bayNumber)
     }
 
-    fun setRepairStage(order: RepairOrderEntity, stage: RepairStage) {
+    fun setRepairStage(
+        order: RepairOrderEntity,
+        stage: RepairStage,
+        technicianName: String? = null,
+        bayNumber: String? = null
+    ) {
         viewModelScope.launch {
-            repository.updateRepairStage(order, stage)
+            repository.updateRepairStage(order, stage, technicianName, bayNumber)
             nowTicker.value = System.currentTimeMillis()
             _events.emit(WorkshopUiEvent.ShowMessage("تم نقل ${order.vehicleMakeModel} إلى: ${stage.arabicLabel}"))
         }
     }
 
-    fun toggleWorkTimer(order: RepairOrderEntity) {
+    fun updateOrderTechnicianAndBay(
+        order: RepairOrderEntity,
+        technicianName: String,
+        bayNumber: String = order.bayNumber
+    ) {
         viewModelScope.launch {
-            repository.toggleWorkTimer(order)
+            repository.updateOrderTechnicianAndBay(order, technicianName, bayNumber)
+            _events.emit(
+                WorkshopUiEvent.ShowMessage(
+                    "تم تعيين الفني: ${technicianName.trim().ifBlank { "غير محدد" }}"
+                )
+            )
+        }
+    }
+
+    fun toggleWorkTimer(
+        order: RepairOrderEntity,
+        technicianName: String = ""
+    ) {
+        viewModelScope.launch {
+            val resolvedActor = technicianName.trim()
+                .ifBlank { order.technicianName.trim() }
+                .ifBlank { uiState.value.activeDisplayName }
+            repository.toggleWorkTimer(order, resolvedActor)
             nowTicker.value = System.currentTimeMillis()
+            val msg = if (order.activeTimerStartedAt == null) {
+                "تم فتح مؤقت العمل باسم: $resolvedActor"
+            } else {
+                "تم إيقاف مؤقت العمل وتسجيل الوقت"
+            }
+            _events.emit(WorkshopUiEvent.ShowMessage(msg))
+        }
+    }
+
+    fun addOrderPayment(
+        order: RepairOrderEntity,
+        amount: Double,
+        method: PaymentMethod,
+        note: String = ""
+    ) {
+        if (amount <= 0.0) return
+        viewModelScope.launch {
+            val recorder = uiState.value.activeDisplayName
+            repository.addOrderPayment(
+                order = order,
+                amount = amount,
+                method = method,
+                note = note,
+                recordedBy = recorder
+            )
+            _events.emit(WorkshopUiEvent.ShowMessage("تم تسجيل دفعة بقيمة ${String.format(java.util.Locale.US, "%.0f", amount)} ${uiState.value.settings.currencyLabel}"))
+        }
+    }
+
+    fun removeOrderPayment(order: RepairOrderEntity, paymentId: String) {
+        viewModelScope.launch {
+            repository.removeOrderPayment(order, paymentId)
+            _events.emit(WorkshopUiEvent.ShowMessage("تم حذف الدفعة وتحديث الرصيد"))
+        }
+    }
+
+    fun convertOrderOdometerUnit(
+        order: RepairOrderEntity,
+        currentMileage: Int,
+        currentNextService: Int,
+        targetUnit: DistanceUnit,
+        onConverted: (Int, Int) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val (convertedMileage, convertedNextService) = repository.convertOrderOdometerUnit(
+                order = order,
+                currentMileage = currentMileage,
+                currentNextService = currentNextService,
+                targetUnit = targetUnit
+            )
+            onConverted(convertedMileage, convertedNextService)
+            _events.emit(WorkshopUiEvent.ShowMessage("تم تحويل العداد تلقائياً إلى ${targetUnit.arabicLabel}"))
         }
     }
 
@@ -398,11 +483,19 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
     fun saveDviAndDamage(
         order: RepairOrderEntity,
         dviItems: List<DviCheckItem>,
-        damageMarkers: List<VehicleDamageMarker>
+        damageMarkers: List<VehicleDamageMarker>,
+        dtcCodes: List<DtcCodeItem> = com.example.data.local.DtcCodesCodec.decode(order.dtcCodesJson),
+        inspectionNotes: String = order.inspectionNotes
     ) {
         viewModelScope.launch {
-            repository.updateRepairDviAndDamage(order, dviItems, damageMarkers)
-            _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ الفحص الرقمي ومخطط الهيكل"))
+            repository.updateRepairDviAndDamage(
+                order = order,
+                dviItems = dviItems,
+                damageMarkers = damageMarkers,
+                dtcCodes = dtcCodes,
+                inspectionNotes = inspectionNotes
+            )
+            _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ الفحص الرقمي وأكواد الأعطال ومخطط الهيكل"))
         }
     }
 
@@ -416,7 +509,9 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
         vinNumber: String,
         mileageKm: Int,
         nextServiceKm: Int,
-        warrantyDays: Int
+        warrantyDays: Int,
+        odometerUnit: DistanceUnit = order.odometerUnit,
+        technicianName: String = order.technicianName
     ) {
         viewModelScope.launch {
             val current = TaskItemsCodec.decode(order.partsJson)
@@ -431,7 +526,9 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                 vinNumber = vinNumber,
                 mileageKm = mileageKm,
                 nextServiceKm = nextServiceKm,
-                warrantyDays = warrantyDays
+                warrantyDays = warrantyDays,
+                odometerUnit = odometerUnit,
+                technicianName = technicianName
             )
             _events.emit(WorkshopUiEvent.ShowMessage("تم حفظ التقرير والفاتورة"))
         }
@@ -623,7 +720,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                         order = order,
                         workshopName = settings.workshopName,
                         currency = settings.currencyLabel,
-                        distanceUnit = settings.distanceUnit
+                        distanceUnit = order.odometerUnit
                     )
                 }
                 result.onSuccess { uri ->
@@ -654,7 +751,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                         context = context,
                         order = order,
                         workshopName = settings.workshopName,
-                        distanceUnit = settings.distanceUnit
+                        distanceUnit = order.odometerUnit
                     )
                 }
                 result.onSuccess { uri ->
@@ -681,7 +778,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                 order = order,
                 workshopName = settings.workshopName,
                 currency = settings.currencyLabel,
-                distanceUnit = settings.distanceUnit
+                distanceUnit = order.odometerUnit
             )
             _events.emit(WorkshopUiEvent.LaunchChooser(intent))
         }
@@ -1144,12 +1241,16 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
 
         for (order in orders) {
             val tasks = TaskItemsCodec.decode(order.partsJson)
+            val resolvedPaid = InvoiceCalculator.resolvePaidAmount(
+                PaymentRecordsCodec.decode(order.paymentsJson),
+                order.paidAmount
+            )
             val totals = InvoiceCalculator.calculate(
                 tasks = tasks,
                 laborCost = order.laborCost,
                 discountAmount = order.discountAmount,
                 taxRatePercent = order.taxRatePercent,
-                paidAmount = order.paidAmount
+                paidAmount = resolvedPaid
             )
 
             if (ArabicFormatters.isSameDay(order.startedAt, nowMillis) ||
@@ -1230,7 +1331,7 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                     customerPhone = order.customerPhone,
                     vehicleMakeModel = order.vehicleMakeModel,
                     plateNumber = order.plateNumber,
-                    title = "استحقاق الصيانة الدورية (${order.nextServiceKm} ${distanceUnit.shortLabel})",
+                    title = "استحقاق الصيانة الدورية (${order.nextServiceKm} ${order.odometerUnit.shortLabel})",
                     subtitle = "مضى $daysSince يوماً على آخر خدمة (${order.issueSummary})",
                     isUrgent = daysSince >= 100
                 )
@@ -1280,8 +1381,9 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                 orders = sorted,
                 appointmentsCount = apptsCount,
                 totalSpent = totalSpent,
-                latestMileageKm = sorted.maxOf { it.mileageKm },
-                nextServiceKm = latest.nextServiceKm
+                latestMileageKm = latest.mileageKm,
+                nextServiceKm = latest.nextServiceKm,
+                odometerUnit = latest.odometerUnit
             )
         }.sortedByDescending { it.orders.first().startedAt }
     }

@@ -69,6 +69,7 @@ import com.example.ui.WorkshopUiState
 import com.example.ui.components.EmptyWorkshopState
 import com.example.ui.components.LicensePlateBadge
 import com.example.ui.components.PriorityBadge
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.StagePipelineIndicator
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.WorkshopKpiCard
@@ -87,6 +88,14 @@ import com.example.ui.theme.StatusPurpleBg
 import com.example.ui.theme.StatusCrimson
 import com.example.util.ArabicFormatters
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.example.model.RepairStage
+import com.example.ui.components.StageTransitionDialog
+
 @Composable
 fun DashboardScreen(
     uiState: WorkshopUiState,
@@ -94,7 +103,7 @@ fun DashboardScreen(
     onOpenNewAppointment: () -> Unit,
     onOpenNewRepair: () -> Unit,
     onOpenRepairDetail: (RepairOrderEntity) -> Unit,
-    onAdvanceRepairStage: (RepairOrderEntity) -> Unit,
+    onAdvanceRepairStage: (RepairOrderEntity, RepairStage, String, String) -> Unit,
     onConvertAppointment: (AppointmentEntity) -> Unit,
     onShareReminder: (MaintenanceReminderItem) -> Unit,
     onQuickShareSync: () -> Unit,
@@ -112,6 +121,10 @@ fun DashboardScreen(
     val canManageExpenses = uiState.hasPermission(WorkshopPermission.MANAGE_EXPENSES_PROFITS)
     val canSync = uiState.hasPermission(WorkshopPermission.MANAGE_BACKUP_SYNC)
     val canAdvanceStages = uiState.hasPermission(WorkshopPermission.UPDATE_REPAIR_PROGRESS)
+    var stageTransitionOrderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val stageTransitionOrder = remember(uiState.repairOrders, stageTransitionOrderId) {
+        uiState.repairOrders.find { it.id == stageTransitionOrderId }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -369,10 +382,11 @@ fun DashboardScreen(
                             }
                         }
                         FilledTonalButton(
-                            onClick = { onNavigateTab(WorkshopTab.BAYS) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            onClick = { onNavigateTab(WorkshopTab.FINANCE) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("dashboard_open_finance_btn")
                         ) {
-                            Text("الإدارة والمخزن", style = MaterialTheme.typography.labelMedium)
+                            Text("المالية والفواتير", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -454,12 +468,18 @@ fun DashboardScreen(
                 )
             }
             items(activeRepairs.take(4), key = { "dash_repair_${it.id}" }) { order ->
+                val techPhoto = uiState.technicians.firstOrNull {
+                    it.name.equals(order.technicianName, ignoreCase = true)
+                }?.photoPath ?: uiState.staffMembers.firstOrNull {
+                    it.fullName.equals(order.technicianName, ignoreCase = true)
+                }?.photoPath ?: ""
                 LiveRepairSnapshotCard(
                     order = order,
+                    technicianPhotoPath = techPhoto,
                     nowMillis = uiState.nowMillis,
                     canAdvance = canAdvanceStages,
                     onOpen = { onOpenRepairDetail(order) },
-                    onAdvance = { onAdvanceRepairStage(order) }
+                    onAdvance = { stageTransitionOrderId = order.id }
                 )
             }
         }
@@ -482,6 +502,22 @@ fun DashboardScreen(
             }
         }
     }
+
+    val pendingOrder = stageTransitionOrder
+    val pendingTarget = pendingOrder?.stage?.nextStage()
+    if (pendingOrder != null && pendingTarget != null) {
+        StageTransitionDialog(
+            order = pendingOrder,
+            targetStage = pendingTarget,
+            technicians = uiState.technicians,
+            staffMembers = uiState.staffMembers,
+            onDismiss = { stageTransitionOrderId = null },
+            onConfirm = { stage, techName, bay ->
+                onAdvanceRepairStage(pendingOrder, stage, techName, bay)
+                stageTransitionOrderId = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -499,6 +535,7 @@ private fun SectionHeaderRow(title: String, actionText: String, onAction: () -> 
 @Composable
 private fun LiveRepairSnapshotCard(
     order: RepairOrderEntity,
+    technicianPhotoPath: String,
     nowMillis: Long,
     canAdvance: Boolean,
     onOpen: () -> Unit,
@@ -538,8 +575,42 @@ private fun LiveRepairSnapshotCard(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    ProfileAvatar(
+                        photoPath = technicianPhotoPath,
+                        displayName = order.technicianName.ifBlank { "فني" },
+                        size = 24.dp
+                    )
+                    Text(
+                        text = "الفني: ${order.technicianName.ifBlank { "غير معين" }} • ${order.bayNumber}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (order.activeTimerStartedAt != null) {
+                    val actor = order.activeTimerStaffName.ifBlank { order.technicianName.ifBlank { "الفني" } }
+                    StatusBadgePill(
+                        label = "يعمل: $actor",
+                        fgColor = StatusEmerald,
+                        bgColor = StatusEmeraldBg
+                    )
+                }
+            }
+
             Text(
-                text = "${order.customerName} • ${order.bayNumber} • ${order.issueSummary}",
+                text = "${order.customerName} • ${order.issueSummary}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

@@ -60,19 +60,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.CustomerEntity
-import com.example.data.local.ExpenseEntity
 import com.example.data.local.InventoryPartEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.ServicePackageEntity
 import com.example.data.local.TechnicianEntity
 import com.example.data.local.VehicleEntity
 import com.example.model.DistanceUnit
-import com.example.model.UserRole
 import com.example.ui.BayOccupancyItem
 import com.example.ui.OpsSection
 import com.example.ui.VehicleHistoryGroup
 import com.example.ui.WorkshopUiState
 import com.example.ui.components.LicensePlateBadge
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.StatusBadgePill
 import com.example.ui.components.repairStageColors
 import com.example.ui.theme.MonoFontFamily
@@ -101,8 +100,7 @@ fun BaysAndHistoryScreen(
     onSeedDefaults: () -> Unit,
     onSaveTechnician: (TechnicianEntity) -> Unit,
     onDeleteTechnician: (Long) -> Unit,
-    onSaveExpense: (ExpenseEntity) -> Unit,
-    onDeleteExpense: (Long) -> Unit,
+    onOpenFinanceScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableStateOf(OpsSection.BAYS_AND_PROFIT) }
@@ -153,78 +151,55 @@ fun BaysAndHistoryScreen(
             when (activeSection) {
                 OpsSection.BAYS_AND_PROFIT -> {
                     item {
-                        if (canManageExpenses) {
-                            Text(
-                                text = "ملخص الإيرادات وصافي الربح",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    RevenueMetricCard(
-                                        title = "إيرادات الشهر",
-                                        value = ArabicFormatters.formatCurrency(analytics.monthBilledTotal, currency),
-                                        subtext = "محصّل: ${ArabicFormatters.formatCurrency(analytics.monthCollectedTotal, currency)}",
-                                        icon = Icons.Rounded.Payments,
-                                        accent = StatusBlue,
-                                        accentBg = StatusBlueBg,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    RevenueMetricCard(
-                                        title = "صافي الربح",
-                                        value = ArabicFormatters.formatCurrency(analytics.monthNetProfit, currency),
-                                        subtext = "مصاريف وقطع: ${ArabicFormatters.formatCurrency(analytics.monthExpenses + analytics.monthPartsCost, currency)}",
-                                        icon = Icons.Rounded.TrendingUp,
-                                        accent = if (analytics.monthNetProfit >= 0) StatusEmerald else StatusCrimson,
-                                        accentBg = StatusEmeraldBg,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    RevenueMetricCard(
-                                        title = "المستحقات المتبقية",
-                                        value = ArabicFormatters.formatCurrency(analytics.totalPendingReceivables, currency),
-                                        subtext = "${analytics.unpaidOrPartialCount} فاتورة مفتوحة",
-                                        icon = Icons.Rounded.AccountBalanceWallet,
-                                        accent = StatusAmber,
-                                        accentBg = StatusAmberBg,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    RevenueMetricCard(
-                                        title = "تحصيل اليوم",
-                                        value = ArabicFormatters.formatCurrency(analytics.todayCollectedTotal, currency),
-                                        subtext = "فواتير مسددة: ${analytics.paidOrdersCount}",
-                                        icon = Icons.Rounded.CheckCircle,
-                                        accent = StatusEmerald,
-                                        accentBg = StatusEmeraldBg,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
+                        Card(
+                            onClick = onOpenFinanceScreen,
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bays_finance_shortcut_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                    Text(
-                                        text = "التقارير المالية وصافي الأرباح مقيدة حسب صلاحيات حساب «${uiState.activeDisplayName}».",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(StatusBlueBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = StatusBlue)
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("الأرباح والمصروفات وأرشيف الفواتير", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (canManageExpenses) {
+                                                "صافي الشهر: ${ArabicFormatters.formatCurrency(analytics.monthNetProfit, currency)} • مستحقات: ${ArabicFormatters.formatCurrency(analytics.totalPendingReceivables, currency)}"
+                                            } else {
+                                                "صفحة مستقلة لاستعراض الفواتير وإعادة الطباعة"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = "فتح المالية",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -255,8 +230,15 @@ fun BaysAndHistoryScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             bayPair.forEach { bay ->
+                                val techPhoto = remember(bay.activeOrders.firstOrNull()?.technicianName, uiState.technicians, uiState.staffMembers) {
+                                    val tName = bay.activeOrders.firstOrNull()?.technicianName ?: ""
+                                    uiState.technicians.firstOrNull { it.name.equals(tName, ignoreCase = true) }?.photoPath
+                                        ?: uiState.staffMembers.firstOrNull { it.fullName.equals(tName, ignoreCase = true) }?.photoPath
+                                        ?: ""
+                                }
                                 BayCard(
                                     bay = bay,
+                                    technicianPhotoPath = techPhoto,
                                     onOpenOrder = onOpenRepairOrder,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -361,16 +343,13 @@ fun BaysAndHistoryScreen(
                     item {
                         TeamAndExpensesPanel(
                             technicians = uiState.technicians,
-                            expenses = uiState.expenses,
                             orders = uiState.repairOrders,
-                            analytics = analytics,
                             currency = currency,
                             isAdmin = canManageExpenses,
                             nowMillis = uiState.nowMillis,
                             onSaveTechnician = onSaveTechnician,
                             onDeleteTechnician = onDeleteTechnician,
-                            onSaveExpense = onSaveExpense,
-                            onDeleteExpense = onDeleteExpense
+                            onOpenFinanceScreen = onOpenFinanceScreen
                         )
                     }
                 }
@@ -421,6 +400,7 @@ private fun RevenueMetricCard(
 @Composable
 private fun BayCard(
     bay: BayOccupancyItem,
+    technicianPhotoPath: String,
     onOpenOrder: (RepairOrderEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -454,7 +434,23 @@ private fun BayCard(
 
             if (activeOrder != null) {
                 Text(activeOrder.vehicleMakeModel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${activeOrder.orderCode} • ${activeOrder.technicianName.ifBlank { "بدون فني" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ProfileAvatar(
+                        photoPath = technicianPhotoPath,
+                        displayName = activeOrder.technicianName.ifBlank { "فني" },
+                        size = 20.dp
+                    )
+                    Text(
+                        text = "${activeOrder.orderCode} • ${activeOrder.technicianName.ifBlank { "بدون فني" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 val (fg, bg) = repairStageColors(activeOrder.stage)
                 StatusBadgePill(label = activeOrder.stage.shortLabel, fgColor = fg, bgColor = bg)
             } else {
@@ -524,11 +520,11 @@ private fun VehicleHistoryCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Text(
-                        text = if (vehicle.latestMileageKm > 0) "${vehicle.latestMileageKm} ${distanceUnit.shortLabel}" else "العداد غير مسجل",
+                        text = if (vehicle.latestMileageKm > 0) "${vehicle.latestMileageKm} ${vehicle.odometerUnit.shortLabel}" else "العداد غير مسجل",
                         style = MaterialTheme.typography.labelMedium
                     )
                     if (vehicle.nextServiceKm > 0) {
-                        Text("• القادم ${vehicle.nextServiceKm} ${distanceUnit.shortLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        Text("• القادم ${vehicle.nextServiceKm} ${vehicle.odometerUnit.shortLabel}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                     }
                 }
                 if (underWarranty) {

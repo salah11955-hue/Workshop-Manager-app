@@ -2,10 +2,13 @@ package com.example.data.local
 
 import androidx.room.TypeConverter
 import com.example.model.AppointmentStatus
+import com.example.model.DistanceUnit
+import com.example.model.DtcCodeItem
 import com.example.model.DviCheckItem
 import com.example.model.ExpenseCategory
 import com.example.model.InspectionPhotoItem
 import com.example.model.OrderType
+import com.example.model.PaymentRecord
 import com.example.model.PaymentStatus
 import com.example.model.RepairPriority
 import com.example.model.RepairStage
@@ -14,6 +17,7 @@ import com.example.model.ServicePackageItemDto
 import com.example.model.SyncDirection
 import com.example.model.UserRole
 import com.example.model.VehicleDamageMarker
+import com.example.model.WorkTimerSession
 import com.example.model.WorkshopPermission
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -75,6 +79,13 @@ class Converters {
     @TypeConverter
     fun toUserRole(value: String): UserRole =
         runCatching { UserRole.valueOf(value) }.getOrDefault(UserRole.TECHNICIAN)
+
+    @TypeConverter
+    fun fromDistanceUnit(value: DistanceUnit): String = value.name
+
+    @TypeConverter
+    fun toDistanceUnit(value: String): DistanceUnit =
+        runCatching { DistanceUnit.valueOf(value) }.getOrDefault(DistanceUnit.KM)
 }
 
 private object SharedMoshi {
@@ -163,6 +174,48 @@ object PermissionsCodec {
     }
 
     fun encode(items: List<WorkshopPermission>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object PaymentRecordsCodec {
+    private val listType = Types.newParameterizedType(List::class.java, PaymentRecord::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<PaymentRecord>>(listType).lenient()
+
+    fun decode(json: String): List<PaymentRecord> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<PaymentRecord>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object DtcCodesCodec {
+    private val listType = Types.newParameterizedType(List::class.java, DtcCodeItem::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<DtcCodeItem>>(listType).lenient()
+
+    fun decode(json: String): List<DtcCodeItem> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<DtcCodeItem>): String {
+        return runCatching { adapter.toJson(items) }.getOrDefault("[]")
+    }
+}
+
+object WorkTimerSessionsCodec {
+    private val listType = Types.newParameterizedType(List::class.java, WorkTimerSession::class.java)
+    private val adapter = SharedMoshi.instance.adapter<List<WorkTimerSession>>(listType).lenient()
+
+    fun decode(json: String): List<WorkTimerSession> {
+        if (json.isBlank()) return emptyList()
+        return runCatching { adapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+    }
+
+    fun encode(items: List<WorkTimerSession>): String {
         return runCatching { adapter.toJson(items) }.getOrDefault("[]")
     }
 }

@@ -313,7 +313,7 @@ class WorkshopSyncTest {
         val encoded = SyncBundleCodec.encode(bundle)
         val decoded = SyncBundleCodec.decode(encoded).getOrThrow()
 
-        assertEquals(3, decoded.schemaVersion)
+        assertEquals(4, decoded.schemaVersion)
         assertEquals(1, decoded.customers.size)
         assertEquals("FL-500S", decoded.inventoryParts.first().partNumber)
         assertEquals(450.0, decoded.expenses.first().amount, 0.01)
@@ -327,6 +327,87 @@ class WorkshopSyncTest {
         val decodedDamage = com.example.data.local.DamageMarkersCodec.decode(decoded.repairOrders.first().damageMarkersJson)
         assertEquals(1, decodedDamage.size)
         assertEquals(com.example.model.DamageSeverity.SCRATCH, decodedDamage.first().severity)
+    }
+
+    @Test
+    fun syncBundleV4_preservesPaymentsOdometerUnitDtcNotesTimersAndAvatars() {
+        val order = RepairOrderEntity(
+            syncUuid = "order-v4-1",
+            orderCode = "WO-1055",
+            customerName = "بدر السبيعي",
+            customerPhone = "0504445566",
+            vehicleMakeModel = "هونداي أزيرا 2022",
+            plateNumber = "ح ب د 1055",
+            issueSummary = "تقطيع بالمحرك",
+            mileageKm = 42_500,
+            odometerUnit = DistanceUnit.MILES,
+            paymentsJson = com.example.data.local.PaymentRecordsCodec.encode(
+                listOf(
+                    com.example.model.PaymentRecord(
+                        id = "pay-1",
+                        amount = 350.0,
+                        method = com.example.model.PaymentMethod.CARD_MADA,
+                        note = "دفعة أولى",
+                        recordedAt = 1_700_000_000_000L,
+                        recordedBy = "أحمد"
+                    )
+                )
+            ),
+            dtcCodesJson = com.example.data.local.DtcCodesCodec.encode(
+                listOf(com.example.model.DtcCodeItem("dtc-1", "P0300", "تقطيع عشوائي بالاحتراق"))
+            ),
+            inspectionNotes = "ملاحظة فحص: الإطار الخلفي يحتاج تبديل",
+            activeTimerStaffName = "خالد الفني",
+            timerLogsJson = com.example.data.local.WorkTimerSessionsCodec.encode(
+                listOf(
+                    com.example.model.WorkTimerSession(
+                        id = "tm-1",
+                        technicianName = "خالد الفني",
+                        startedAt = 1000L,
+                        endedAt = 61_000L,
+                        durationMillis = 60_000L
+                    )
+                )
+            )
+        )
+        val tech = com.example.data.local.TechnicianEntity(
+            syncUuid = "tech-v4-1",
+            name = "خالد الفني",
+            photoPath = "/files/avatars/tech1.jpg"
+        )
+        val staff = StaffMemberEntity(
+            syncUuid = "staff-v4-1",
+            fullName = "صالح المدير",
+            photoPath = "/files/avatars/staff1.jpg"
+        )
+
+        val bundle = WorkshopSyncBundle(
+            workshopName = "ورشة خبراء هونداي",
+            repairOrders = listOf(order.toDto()),
+            technicians = listOf(tech.toDto()),
+            staffMembers = listOf(staff.toDto())
+        )
+        val encoded = SyncBundleCodec.encode(bundle)
+        val decoded = SyncBundleCodec.decode(encoded).getOrThrow()
+
+        assertEquals(4, decoded.schemaVersion)
+        val decodedOrderDto = decoded.repairOrders.first()
+        assertEquals(DistanceUnit.MILES.name, decodedOrderDto.odometerUnit)
+        assertEquals("ملاحظة فحص: الإطار الخلفي يحتاج تبديل", decodedOrderDto.inspectionNotes)
+        assertEquals("خالد الفني", decodedOrderDto.activeTimerStaffName)
+
+        val decodedPayments = com.example.data.local.PaymentRecordsCodec.decode(decodedOrderDto.paymentsJson)
+        assertEquals(1, decodedPayments.size)
+        assertEquals(350.0, decodedPayments.first().amount, 0.01)
+
+        val decodedDtc = com.example.data.local.DtcCodesCodec.decode(decodedOrderDto.dtcCodesJson)
+        assertEquals("P0300", decodedDtc.first().code)
+
+        val decodedTimers = com.example.data.local.WorkTimerSessionsCodec.decode(decodedOrderDto.timerLogsJson)
+        assertEquals(60_000L, decodedTimers.first().durationMillis)
+
+        assertEquals("/files/avatars/tech1.jpg", decoded.technicians.first().photoPath)
+        assertEquals("/files/avatars/staff1.jpg", decoded.staffMembers.first().photoPath)
     }
 
     @Test
