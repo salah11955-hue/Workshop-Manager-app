@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -108,6 +109,7 @@ fun DashboardScreen(
     onShareReminder: (MaintenanceReminderItem) -> Unit,
     onQuickShareSync: () -> Unit,
     onLoadDemoData: () -> Unit,
+    onOpenAiDiagnosticLab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeRepairs = uiState.repairOrders.filter {
@@ -387,6 +389,87 @@ fun DashboardScreen(
                             modifier = Modifier.testTag("dashboard_open_finance_btn")
                         ) {
                             Text("المالية والفواتير", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                // Standalone Experimental AI Diagnostic & Wiring Diagrams Card
+                Card(
+                    onClick = onOpenAiDiagnosticLab,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, RacingOrange.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_ai_lab_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = RacingOrange.copy(alpha = 0.14f),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = stringResource(R.string.cd_ai_lab),
+                                        tint = RacingOrange,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "المشخص الذكي والمخططات",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = StatusBlueBg
+                                    ) {
+                                        Text(
+                                            text = "تجريبي مستقل",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusBlue,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "تحليل أكواد الأعطال (DTC) وفحص المخططات الكهربائية • صلاح السروري",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = onOpenAiDiagnosticLab,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("dashboard_open_ai_lab_btn")
+                        ) {
+                            Text("فتح المختبر", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

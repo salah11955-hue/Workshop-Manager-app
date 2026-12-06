@@ -51,4 +51,7 @@
     <string name="cd_edit">تعديل</string>
     <string name="cd_share">مشاركة</string>
     <string name="cd_settings">إعدادات الورشة</string>
+    <string name="ai_lab_title">المشخص الذكي والمخططات</string>
+    <string name="ai_lab_subtitle">قسم تجريبي مستقل • صلاح السروري</string>
+    <string name="cd_ai_lab">فتح المشخص الذكي والمخططات</string>
 </resources>

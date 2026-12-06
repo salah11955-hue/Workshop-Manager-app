@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Dashboard
@@ -101,6 +102,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ai.AiDiagnosticViewModel
+import com.example.ai.configureAppCheck
 import com.example.data.local.AppointmentEntity
 import com.example.data.local.RepairOrderEntity
 import com.example.data.local.TaskItemsCodec
@@ -114,6 +117,7 @@ import com.example.sync.WorkshopSyncManager
 import com.example.ui.WorkshopTab
 import com.example.ui.WorkshopUiEvent
 import com.example.ui.WorkshopViewModel
+import com.example.ui.screens.AiDiagnosticLabScreen
 import com.example.ui.screens.AppLockScreen
 import com.example.ui.screens.AppointmentEditorDialog
 import com.example.ui.screens.AppointmentsScreen
@@ -137,9 +141,11 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
 
     private val viewModel: WorkshopViewModel by viewModels()
+    private val aiViewModel: AiDiagnosticViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         handleIncomingSyncIntent(intent)
 
@@ -153,7 +159,7 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 WorkshopTheme(darkTheme = darkTheme) {
-                    WorkshopAppRoot(viewModel = viewModel)
+                    WorkshopAppRoot(viewModel = viewModel, aiViewModel = aiViewModel)
                 }
             }
         }
@@ -188,12 +194,16 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
+fun WorkshopAppRoot(
+    viewModel: WorkshopViewModel,
+    aiViewModel: AiDiagnosticViewModel
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var currentTab by rememberSaveable { mutableStateOf(WorkshopTab.DASHBOARD) }
+    var showAiDiagnosticLab by rememberSaveable { mutableStateOf(false) }
     var showAppointmentEditor by rememberSaveable { mutableStateOf(false) }
     var editingAppointmentId by rememberSaveable { mutableStateOf<Long?>(null) }
     var showNewRepairDialog by rememberSaveable { mutableStateOf(false) }
@@ -276,6 +286,12 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                     modifier = Modifier.padding(lockPadding)
                 )
             }
+        } else if (showAiDiagnosticLab) {
+            AiDiagnosticLabScreen(
+                aiViewModel = aiViewModel,
+                activeWorkshopOrders = uiState.repairOrders,
+                onClose = { showAiDiagnosticLab = false }
+            )
         } else {
 
     BackHandler(enabled = currentTab != WorkshopTab.DASHBOARD) {
@@ -362,6 +378,15 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = { showAiDiagnosticLab = true },
+                            modifier = Modifier.testTag("topbar_open_ai_lab_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = stringResource(R.string.cd_ai_lab)
+                            )
+                        }
                         if (uiState.settings.appLockEnabled || uiState.staffMembers.isNotEmpty()) {
                             IconButton(
                                 onClick = { viewModel.lockAppNow() },
@@ -520,6 +545,7 @@ fun WorkshopAppRoot(viewModel: WorkshopViewModel) {
                                 onShareReminder = { viewModel.shareMaintenanceReminder(it) },
                                 onQuickShareSync = { viewModel.shareSyncViaQuickShareOrBluetooth() },
                                 onLoadDemoData = { viewModel.loadDemoData() },
+                                onOpenAiDiagnosticLab = { showAiDiagnosticLab = true },
                                 modifier = contentModifier
                             )
                         }
