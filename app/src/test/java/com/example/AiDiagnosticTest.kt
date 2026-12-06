@@ -111,4 +111,23 @@ class AiDiagnosticTest {
         assertEquals(2, restored.messages.size)
         assertEquals("/tmp/sample_diagram.jpg", restored.diagramPaths.first())
     }
+
+    @Test
+    fun `firebase app options resolve from resources and configureAppCheck initializes default app`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val options = com.google.firebase.FirebaseOptions.fromResource(context)
+        assertNotNull("FirebaseOptions.fromResource(context) must not be null", options)
+        assertEquals("1:6658123456:android:c5d477e39bd637e7c0ef25", options?.applicationId)
+
+        com.example.ai.configureAppCheck(context, null)
+        val apps = com.google.firebase.FirebaseApp.getApps(context)
+        assertTrue("Expected default FirebaseApp to be initialized", apps.isNotEmpty())
+        val defaultApp = com.google.firebase.FirebaseApp.getInstance()
+        assertEquals("gen-lang-client-0929190885", defaultApp.options.projectId)
+
+        val fallbackOptions = com.example.ai.buildFirebaseOptionsFromStringResources(context)
+        assertNotNull("Direct resource FirebaseOptions fallback must resolve", fallbackOptions)
+        assertEquals("1:6658123456:android:c5d477e39bd637e7c0ef25", fallbackOptions?.applicationId)
+        assertEquals("gen-lang-client-0929190885", fallbackOptions?.projectId)
+    }
 }

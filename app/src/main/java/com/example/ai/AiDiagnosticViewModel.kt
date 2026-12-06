@@ -368,6 +368,9 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             _uiState.update { it.copy(requestState = AiRequestState.Loading, statusBanner = null) }
             try {
+                if (com.google.firebase.FirebaseApp.getApps(getApplication()).isEmpty()) {
+                    configureAppCheck(getApplication(), null)
+                }
                 val jsonString = runWithFallback(
                     primary = primaryPlanModel,
                     fallback = fallbackPlanModel
@@ -448,6 +451,9 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
 
         viewModelScope.launch {
             try {
+                if (com.google.firebase.FirebaseApp.getApps(getApplication()).isEmpty()) {
+                    configureAppCheck(getApplication(), null)
+                }
                 val diagramBitmap = if (diagramPath != null) {
                     AiDiagnosticStorage.loadBitmapForAi(diagramPath, maxDimension = 1600)
                 } else {
@@ -595,12 +601,15 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
 
     private fun mapReadableError(e: Exception): String {
         val raw = e.localizedMessage ?: e.message.orEmpty()
+        val lower = raw.lowercase()
         return when {
-            "app check" in raw.lowercase() || "403" in raw ->
+            "firebaseapp is not initialized" in lower ->
+                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) داخل هذه النسخة. تأكد من تثبيت أحدث نسخة من التطبيق وتوفر الاتصال بالإنترنت."
+            "app check" in lower || "403" in lower ->
                 "تعذر التحقق الأمني (App Check). تأكد من تحديث التطبيق وإعدادات Firebase."
-            "network" in raw.lowercase() || "unable to resolve host" in raw.lowercase() || "connect" in raw.lowercase() ->
-                "لا يوجد اتصال بالإنترنت. يمكنك استخدام قاعدة الأكواد المحلية بالأسفل أو إعادة المحاولة عند توفر الشبكة."
-            "quota" in raw.lowercase() || "429" in raw ->
+            "network" in lower || "unable to resolve host" in lower || "connect" in lower || "unknownhost" in lower ->
+                "لا يوجد اتصال بالإنترنت. أوقف وضع الطيران أو اتصل بالشبكة، أو استخدم مرجع الأكواد المحلي بالأسفل."
+            "quota" in lower || "429" in lower ->
                 "تم بلوغ حد الطلبات المؤقت. انتظر ثواني وحاول مرة أخرى."
             else -> raw.ifBlank { "حدث خطأ غير متوقع أثناء الاتصال بالمساعد الذكي." }
         }
