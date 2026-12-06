@@ -604,7 +604,7 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         val lower = raw.lowercase()
         return when {
             "firebaseapp is not initialized" in lower ->
-                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) داخل هذه النسخة. تأكد من تثبيت أحدث نسخة من التطبيق وتوفر الاتصال بالإنترنت."
+                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) [$lastFirebaseInitDiagnostic]. تأكد من تثبيت أحدث نسخة من التطبيق وتوفر الاتصال بالإنترنت."
             "app check" in lower || "403" in lower ->
                 "تعذر التحقق الأمني (App Check). تأكد من تحديث التطبيق وإعدادات Firebase."
             "network" in lower || "unable to resolve host" in lower || "connect" in lower || "unknownhost" in lower ->

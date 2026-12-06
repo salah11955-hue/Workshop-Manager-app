@@ -20,18 +20,40 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 @Volatile
 private var appCheckProviderInstalled = false
 
+@Volatile
+var lastFirebaseInitDiagnostic: String = ""
+    private set
+
 @Synchronized
 fun ensureFirebaseAppInitialized(context: Context): FirebaseApp? {
     val appContext = context.applicationContext ?: context
-    FirebaseApp.getApps(appContext).firstOrNull()?.let { return it }
+    FirebaseApp.getApps(appContext).firstOrNull()?.let {
+        lastFirebaseInitDiagnostic = "already_initialized"
+        return it
+    }
 
-    val defaultApp = runCatching { FirebaseApp.initializeApp(appContext) }.getOrNull()
-    if (defaultApp != null) return defaultApp
+    val defaultApp = runCatching { FirebaseApp.initializeApp(appContext) }
+        .onFailure { err ->
+            lastFirebaseInitDiagnostic = "default_init_exception:${err.javaClass.simpleName}:${err.message}"
+        }
+        .getOrNull()
+    if (defaultApp != null) {
+        lastFirebaseInitDiagnostic = "default_init_ok"
+        return defaultApp
+    }
 
-    val options = buildFirebaseOptionsFromStringResources(appContext) ?: return null
+    val options = buildFirebaseOptionsFromStringResources(appContext)
+    if (options == null) {
+        lastFirebaseInitDiagnostic = "options_null_for_pkg=${appContext.packageName}"
+        return null
+    }
+
     return runCatching {
-        FirebaseApp.initializeApp(appContext, options)
+        FirebaseApp.initializeApp(appContext, options).also {
+            lastFirebaseInitDiagnostic = "fallback_init_ok"
+        }
     }.onFailure { err ->
+        lastFirebaseInitDiagnostic = "fallback_init_exception:${err.javaClass.simpleName}:${err.message}"
         Log.e(TAG, "Fallback FirebaseApp.initializeApp(context, options) failed", err)
     }.getOrNull()
 }
@@ -43,23 +65,25 @@ internal fun buildFirebaseOptionsFromStringResources(context: Context): Firebase
         "com.example"
     ).filter { it.isNotBlank() }.distinct()
 
-    fun resolveString(name: String): String {
-        for (pkg in candidatePackages) {
-            val id = context.resources.getIdentifier(name, "string", pkg)
-            if (id != 0) {
-                val value = runCatching { context.getString(id) }.getOrNull()?.trim().orEmpty()
-                if (value.isNotEmpty()) return value
+    fun resolveString(vararg names: String): String {
+        for (name in names) {
+            for (pkg in candidatePackages) {
+                val id = context.resources.getIdentifier(name, "string", pkg)
+                if (id != 0) {
+                    val value = runCatching { context.getString(id) }.getOrNull()?.trim().orEmpty()
+                    if (value.isNotEmpty()) return value
+                }
             }
         }
         return ""
     }
 
-    val appId = resolveString("google_app_id")
-    val apiKey = resolveString("google_api_key")
+    val appId = resolveString("google_app_id", "firebase_fallback_app_id")
+    val apiKey = resolveString("google_api_key", "firebase_fallback_api_key")
     if (appId.isBlank() || apiKey.isBlank()) {
         Log.e(
             TAG,
-            "Missing Firebase string resources (google_app_id present=${appId.isNotBlank()}, google_api_key present=${apiKey.isNotBlank()}) in packages=$candidatePackages"
+            "Missing Firebase string resources (appId=${appId.isNotBlank()}, apiKey=${apiKey.isNotBlank()}) in packages=$candidatePackages"
         )
         return null
     }
@@ -68,10 +92,14 @@ internal fun buildFirebaseOptionsFromStringResources(context: Context): Firebase
         .setApplicationId(appId)
         .setApiKey(apiKey)
 
-    resolveString("project_id").takeIf { it.isNotBlank() }?.let { builder.setProjectId(it) }
-    resolveString("gcm_defaultSenderId").takeIf { it.isNotBlank() }?.let { builder.setGcmSenderId(it) }
-    resolveString("google_storage_bucket").takeIf { it.isNotBlank() }?.let { builder.setStorageBucket(it) }
-    resolveString("firebase_database_url").takeIf { it.isNotBlank() }?.let { builder.setDatabaseUrl(it) }
+    resolveString("project_id", "firebase_fallback_project_id")
+        .takeIf { it.isNotBlank() }?.let { builder.setProjectId(it) }
+    resolveString("gcm_defaultSenderId", "firebase_fallback_gcm_sender_id")
+        .takeIf { it.isNotBlank() }?.let { builder.setGcmSenderId(it) }
+    resolveString("google_storage_bucket", "firebase_fallback_storage_bucket")
+        .takeIf { it.isNotBlank() }?.let { builder.setStorageBucket(it) }
+    resolveString("firebase_database_url")
+        .takeIf { it.isNotBlank() }?.let { builder.setDatabaseUrl(it) }
 
     return builder.build()
 }
@@ -82,7 +110,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         val appContext = context.applicationContext ?: context
         val firebaseApp = ensureFirebaseAppInitialized(appContext)
         if (firebaseApp == null) {
-            Log.e(TAG, "FirebaseApp could not be initialized; skipping App Check setup.")
+            Log.e(TAG, "FirebaseApp could not be initialized ($lastFirebaseInitDiagnostic); skipping App Check setup.")
             return
         }
 
@@ -132,6 +160,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             }
         }
     } catch (e: Exception) {
+        lastFirebaseInitDiagnostic = "appcheck_exception:${e.javaClass.simpleName}:${e.message}"
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="recaptcha_site_key" translatable="false">6Lfp0UAuAAAAAFd1Z22KWZtrbjuRmEqpk1sbVknv</string>
+    <string name="firebase_fallback_app_id" translatable="false">1:6658123456:android:c5d477e39bd637e7c0ef25</string>
+    <string name="firebase_fallback_api_key" translatable="false">AIzaSyDIQNK4-kesMd30dhwaXYAbyGMRKEQ0pfA</string>
+    <string name="firebase_fallback_project_id" translatable="false">gen-lang-client-0929190885</string>
+    <string name="firebase_fallback_gcm_sender_id" translatable="false">6658123456</string>
+    <string name="firebase_fallback_storage_bucket" translatable="false">gen-lang-client-0929190885.firebasestorage.app</string>
 </resources>
