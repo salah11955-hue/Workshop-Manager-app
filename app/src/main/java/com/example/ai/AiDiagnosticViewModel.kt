@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.local.DtcCodesCodec
 import com.example.data.local.RepairOrderEntity
 import com.google.firebase.Firebase
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 private const val TAG = "AiDiagnosticViewModel"
@@ -36,6 +38,7 @@ private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val APP_CHECK_PREFLIGHT_TIMEOUT_MS = 20_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -368,21 +371,20 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             _uiState.update { it.copy(requestState = AiRequestState.Loading, statusBanner = null) }
             try {
-                if (com.google.firebase.FirebaseApp.getApps(getApplication()).isEmpty()) {
-                    configureAppCheck(getApplication(), null)
-                }
-                val jsonString = runWithFallback(
-                    primary = primaryPlanModel,
-                    fallback = fallbackPlanModel
-                ) { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
+                val jsonString = executeWithAppCheckRecovery {
+                    runWithFallback(
+                        primary = primaryPlanModel,
+                        fallback = fallbackPlanModel
+                    ) { model ->
+                        val buffer = StringBuilder()
+                        model.generateContentStream(prompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                buffer.append(delta)
+                            }
                         }
+                        buffer.toString()
                     }
-                    buffer.toString()
                 }
                 if (jsonString.isBlank()) {
                     _uiState.update {
@@ -451,9 +453,6 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
 
         viewModelScope.launch {
             try {
-                if (com.google.firebase.FirebaseApp.getApps(getApplication()).isEmpty()) {
-                    configureAppCheck(getApplication(), null)
-                }
                 val diagramBitmap = if (diagramPath != null) {
                     AiDiagnosticStorage.loadBitmapForAi(diagramPath, maxDimension = 1600)
                 } else {
@@ -468,22 +467,24 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
                     text(contextualUserText)
                 }
 
-                val replyText = runWithFallback(
-                    primary = primaryChatModel,
-                    fallback = fallbackChatModel
-                ) { model ->
-                    val chat = model.startChat(history = historyContents)
-                    val buffer = StringBuilder()
-                    chat.sendMessageStream(outgoingMessage).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                            _uiState.update { state ->
-                                state.copy(requestState = AiRequestState.Streaming(buffer.toString()))
+                val replyText = executeWithAppCheckRecovery {
+                    runWithFallback(
+                        primary = primaryChatModel,
+                        fallback = fallbackChatModel
+                    ) { model ->
+                        val chat = model.startChat(history = historyContents)
+                        val buffer = StringBuilder()
+                        chat.sendMessageStream(outgoingMessage).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                buffer.append(delta)
+                                _uiState.update { state ->
+                                    state.copy(requestState = AiRequestState.Streaming(buffer.toString()))
+                                }
                             }
                         }
+                        buffer.toString()
                     }
-                    buffer.toString()
                 }
                 diagramBitmap?.recycle()
 
@@ -578,6 +579,55 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         return false
     }
 
+    private fun isAppCheckOrForbiddenError(e: Exception): Boolean {
+        val msg = e.message.orEmpty().lowercase()
+        return "app check" in msg || "appcheck" in msg || "403" in msg
+    }
+
+    private suspend fun <T> executeWithAppCheckRecovery(block: suspend () -> T): T {
+        val app = getApplication<Application>()
+        if (com.google.firebase.FirebaseApp.getApps(app).isEmpty()) {
+            configureAppCheck(app, null)
+        }
+
+        val initialTokenResult = withTimeoutOrNull(APP_CHECK_PREFLIGHT_TIMEOUT_MS) {
+            preflightAppCheckToken(app, forceRefresh = false)
+        }
+        if (initialTokenResult != null && initialTokenResult.isFailure) {
+            val refreshed = withTimeoutOrNull(APP_CHECK_PREFLIGHT_TIMEOUT_MS) {
+                preflightAppCheckToken(app, forceRefresh = true)
+            }
+            if (refreshed != null && refreshed.isFailure) {
+                val err = refreshed.exceptionOrNull() ?: initialTokenResult.exceptionOrNull()
+                if (err != null) {
+                    throw IllegalStateException("App Check failed: ${err.message.orEmpty()}", err)
+                }
+            }
+        }
+
+        return try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isAppCheckOrForbiddenError(e)) {
+                throw e
+            }
+            Log.w(TAG, "Hit App Check / 403 error; forcing App Check token refresh and retrying once", e)
+            val refreshed = withTimeoutOrNull(APP_CHECK_PREFLIGHT_TIMEOUT_MS) {
+                preflightAppCheckToken(app, forceRefresh = true)
+            }
+            if (refreshed == null || refreshed.isFailure) {
+                val err = refreshed?.exceptionOrNull()
+                if (err != null) {
+                    throw IllegalStateException("App Check refresh failed: ${err.message.orEmpty()}", err)
+                }
+                throw e
+            }
+            block()
+        }
+    }
+
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
@@ -599,14 +649,17 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
-    private fun mapReadableError(e: Exception): String {
+    internal fun mapReadableError(e: Exception): String {
         val raw = e.localizedMessage ?: e.message.orEmpty()
         val lower = raw.lowercase()
+        val buildTag = if (BuildConfig.DEBUG) "debug" else "release"
         return when {
             "firebaseapp is not initialized" in lower ->
-                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) [$lastFirebaseInitDiagnostic]. تأكد من تثبيت أحدث نسخة من التطبيق وتوفر الاتصال بالإنترنت."
-            "app check" in lower || "403" in lower ->
-                "تعذر التحقق الأمني (App Check). تأكد من تحديث التطبيق وإعدادات Firebase."
+                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) [$buildTag | $lastFirebaseInitDiagnostic]. تأكد من تثبيت أحدث نسخة من التطبيق وتوفر الاتصال بالإنترنت."
+            "app check" in lower || "appcheck" in lower || "403" in lower -> {
+                val detail = (lastAppCheckError.ifBlank { raw }).replace('\n', ' ').trim().take(150)
+                "تعذر التحقق الأمني (App Check) [$buildTag | $lastFirebaseInitDiagnostic | $lastAppCheckDiagnostic | $detail]. تأكد من تثبيت النسخة المعتمدة وتوفر الإنترنت."
+            }
             "network" in lower || "unable to resolve host" in lower || "connect" in lower || "unknownhost" in lower ->
                 "لا يوجد اتصال بالإنترنت. أوقف وضع الطيران أو اتصل بالشبكة، أو استخدم مرجع الأكواد المحلي بالأسفل."
             "quota" in lower || "429" in lower ->

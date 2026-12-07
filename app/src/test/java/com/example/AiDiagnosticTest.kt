@@ -34,6 +34,7 @@ class AiDiagnosticTest {
 
         val arabicMatches = OfflineDtcCatalog.lookup("القير")
         assertTrue(arabicMatches.any { it.code == "P0700" })
+        assertTrue(arabicMatches.any { it.code == "P0745" })
         assertTrue(arabicMatches.any { it.code == "U0101" })
     }
 
@@ -124,10 +125,17 @@ class AiDiagnosticTest {
         assertTrue("Expected default FirebaseApp to be initialized", apps.isNotEmpty())
         val defaultApp = com.google.firebase.FirebaseApp.getInstance()
         assertEquals("gen-lang-client-0929190885", defaultApp.options.projectId)
+        assertTrue("Expected non-blank App Check diagnostic", com.example.ai.lastAppCheckDiagnostic.isNotBlank())
 
         val fallbackOptions = com.example.ai.buildFirebaseOptionsFromStringResources(context)
         assertNotNull("Direct resource FirebaseOptions fallback must resolve", fallbackOptions)
         assertEquals("1:6658123456:android:c5d477e39bd637e7c0ef25", fallbackOptions?.applicationId)
         assertEquals("gen-lang-client-0929190885", fallbackOptions?.projectId)
+
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.ai.AiDiagnosticViewModel(app)
+        val mapped = vm.mapReadableError(IllegalStateException("403 App Check token rejected"))
+        assertTrue(mapped.contains("App Check"))
+        assertTrue(mapped.contains(com.example.ai.lastAppCheckDiagnostic))
     }
 }
