@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 private const val TAG = "AiDiagnosticViewModel"
@@ -38,6 +40,7 @@ private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val DIRECT_REQUEST_TIMEOUT_MS = 50_000L
 private const val APP_CHECK_PREFLIGHT_TIMEOUT_MS = 20_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -77,7 +80,13 @@ data class AiDiagnosticUiState(
     val messages: List<DiagnosticChatTurn> = emptyList(),
     val savedSessions: List<SavedDiagnosticSession> = emptyList(),
     val requestState: AiRequestState = AiRequestState.Idle,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val hasUserApiKey: Boolean = false,
+    val maskedApiKey: String = "",
+    val activeDirectModel: String = "",
+    val isVerifyingApiKey: Boolean = false,
+    val apiKeyDialogMessage: String? = null,
+    val apiKeyDialogIsError: Boolean = false
 )
 
 class AiDiagnosticViewModel(application: Application) : AndroidViewModel(application) {
@@ -85,18 +94,69 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
     private val _uiState = MutableStateFlow(AiDiagnosticUiState())
     val uiState: StateFlow<AiDiagnosticUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var cachedUserKeyConfig: UserApiKeyConfig? = null
+
+    private val automotiveSystemInstructionText: String = """
+        أنت مهندس تشخيص أعطال سيارات وكهرباء ومخططات أسلاك معتمد متخصص في سيارات هيونداي وفورد وبقية السيارات الحديثة.
+        قواعد العمل الصارمة:
+        1. أجب باللغة العربية الفنية الواضحة والمختصرة المستخدمة داخل الورش (مع ذكر المصطلحات التقنية الشائعة مثل Pin وGND وECM وCAN-H/CAN-L والفيوز والكتاوت).
+        2. عند تشخيص أكواد الأعطال (DTC)، رتّب الأسباب من الأكثر احتمالاً إلى الأقل، وأعطِ خطوات فحص عملية متسلسلة بالملتيميتر مع القيم المتوقعة (فولت، أوم، استمرارية).
+        3. عند قراءة صورة مخطط كهربائي (Wiring Diagram): استخرج فقط ما هو مقروء وواضح في الصورة (أرقام الأفياش والبنّات، ألوان الأسلاك، الفيوزات، الكتاوت، خطوط التغذية والأرضي). إذا كان أي جزء من الصورة غير واضح أو منخفض الدقة فلا تخمّن؛ اطلب من الفني تقريب الكاميرا على المنطقة المحددة.
+        4. نبّه دائماً إلى احتياطات السلامة الكهربائية قبل الفحص (مثل فصل البطارية أو الحذر مع خطوط الإيرباج وكمبيوتر المحرك).
+    """.trimIndent()
+
     private val automotiveSystemInstruction: Content by lazy {
         content {
-            text(
-                """
-                أنت مهندس تشخيص أعطال سيارات وكهرباء ومخططات أسلاك معتمد متخصص في سيارات هيونداي وفورد وبقية السيارات الحديثة.
-                قواعد العمل الصارمة:
-                1. أجب باللغة العربية الفنية الواضحة والمختصرة المستخدمة داخل الورش (مع ذكر المصطلحات التقنية الشائعة مثل Pin وGND وECM وCAN-H/CAN-L والفيوز والكتاوت).
-                2. عند تشخيص أكواد الأعطال (DTC)، رتّب الأسباب من الأكثر احتمالاً إلى الأقل، وأعطِ خطوات فحص عملية متسلسلة بالملتيميتر مع القيم المتوقعة (فولت، أوم، استمرارية).
-                3. عند قراءة صورة مخطط كهربائي (Wiring Diagram): استخرج فقط ما هو مقروء وواضح في الصورة (أرقام الأفياش والبنّات، ألوان الأسلاك، الفيوزات، الكتاوت، خطوط التغذية والأرضي). إذا كان أي جزء من الصورة غير واضح أو منخفض الدقة فلا تخمّن؛ اطلب من الفني تقريب الكاميرا على المنطقة المحددة.
-                4. نبّه دائماً إلى احتياطات السلامة الكهربائية قبل الفحص (مثل فصل البطارية أو الحذر مع خطوط الإيرباج وكمبيوتر المحرك).
-                """.trimIndent()
+            text(automotiveSystemInstructionText)
+        }
+    }
+
+    private val directPlanSchemaJson: JSONObject by lazy {
+        JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("faultCode", JSONObject().put("type", "STRING"))
+                    put("summary", JSONObject().put("type", "STRING"))
+                    put("severity", JSONObject().put("type", "STRING"))
+                    put(
+                        "likelyCauses",
+                        JSONObject()
+                            .put("type", "ARRAY")
+                            .put("items", JSONObject().put("type", "STRING"))
+                    )
+                    put(
+                        "multimeterChecks",
+                        JSONObject()
+                            .put("type", "ARRAY")
+                            .put(
+                                "items",
+                                JSONObject()
+                                    .put("type", "OBJECT")
+                                    .put(
+                                        "properties",
+                                        JSONObject().apply {
+                                            put("component", JSONObject().put("type", "STRING"))
+                                            put("pinOrLocation", JSONObject().put("type", "STRING"))
+                                            put("expectedReading", JSONObject().put("type", "STRING"))
+                                            put("procedure", JSONObject().put("type", "STRING"))
+                                        }
+                                    )
+                                    .put("required", JSONArray(listOf("component", "expectedReading", "procedure")))
+                            )
+                    )
+                    put(
+                        "wiringFocus",
+                        JSONObject()
+                            .put("type", "ARRAY")
+                            .put("items", JSONObject().put("type", "STRING"))
+                    )
+                    put("safetyWarning", JSONObject().put("type", "STRING"))
+                }
             )
+            put("required", JSONArray(listOf("faultCode", "summary", "severity", "likelyCauses", "multimeterChecks")))
         }
     }
 
@@ -176,7 +236,97 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
     init {
         viewModelScope.launch {
             val loaded = AiDiagnosticStorage.loadSessions(getApplication())
-            _uiState.update { it.copy(savedSessions = loaded) }
+            val keyConfig = AiDiagnosticStorage.loadUserApiKeyConfig(getApplication())
+            cachedUserKeyConfig = keyConfig
+            _uiState.update {
+                it.copy(
+                    savedSessions = loaded,
+                    hasUserApiKey = keyConfig.isConfigured,
+                    maskedApiKey = AiDiagnosticStorage.maskApiKey(keyConfig.apiKey),
+                    activeDirectModel = keyConfig.preferredModel
+                )
+            }
+        }
+    }
+
+    private suspend fun getOrLoadUserKeyConfig(): UserApiKeyConfig {
+        cachedUserKeyConfig?.let { return it }
+        val loaded = AiDiagnosticStorage.loadUserApiKeyConfig(getApplication())
+        cachedUserKeyConfig = loaded
+        return loaded
+    }
+
+    fun clearApiKeyDialogFeedback() {
+        _uiState.update { it.copy(apiKeyDialogMessage = null, apiKeyDialogIsError = false) }
+    }
+
+    fun verifyAndSaveApiKey(rawKey: String) {
+        val cleanKey = rawKey.trim()
+        if (cleanKey.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    apiKeyDialogMessage = "يرجى لصق مفتاح Gemini API أولاً.",
+                    apiKeyDialogIsError = true
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isVerifyingApiKey = true,
+                    apiKeyDialogMessage = null,
+                    apiKeyDialogIsError = false
+                )
+            }
+            val result = DirectGeminiClient.verifyApiKeyAndDetectModel(cleanKey)
+            result.onSuccess { verified ->
+                AiDiagnosticStorage.saveUserApiKeyConfig(
+                    context = getApplication(),
+                    apiKey = cleanKey,
+                    preferredModel = verified.activeModel
+                )
+                val newConfig = UserApiKeyConfig(apiKey = cleanKey, preferredModel = verified.activeModel)
+                cachedUserKeyConfig = newConfig
+                _uiState.update {
+                    it.copy(
+                        hasUserApiKey = true,
+                        maskedApiKey = AiDiagnosticStorage.maskApiKey(cleanKey),
+                        activeDirectModel = verified.activeModel,
+                        isVerifyingApiKey = false,
+                        apiKeyDialogMessage = "تم التحقق وتفعيل المفتاح بنجاح (${verified.activeModel})",
+                        apiKeyDialogIsError = false,
+                        requestState = if (it.requestState is AiRequestState.Error) AiRequestState.Idle else it.requestState,
+                        statusBanner = "تم تفعيل المشخص الذكي بمفتاحك الشخصي (${verified.activeModel})"
+                    )
+                }
+            }.onFailure { err ->
+                val readable = mapReadableError(err as? Exception ?: IllegalStateException(err.message))
+                _uiState.update {
+                    it.copy(
+                        isVerifyingApiKey = false,
+                        apiKeyDialogMessage = readable,
+                        apiKeyDialogIsError = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSavedApiKey() {
+        viewModelScope.launch {
+            AiDiagnosticStorage.clearUserApiKeyConfig(getApplication())
+            cachedUserKeyConfig = UserApiKeyConfig()
+            _uiState.update {
+                it.copy(
+                    hasUserApiKey = false,
+                    maskedApiKey = "",
+                    activeDirectModel = "",
+                    apiKeyDialogMessage = "تمت إزالة المفتاح الشخصي من هذا الجهاز.",
+                    apiKeyDialogIsError = false,
+                    statusBanner = "تم مسح مفتاح Gemini الشخصي"
+                )
+            }
         }
     }
 
@@ -244,7 +394,10 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         _uiState.update {
             AiDiagnosticUiState(
                 activeSection = it.activeSection,
-                savedSessions = it.savedSessions
+                savedSessions = it.savedSessions,
+                hasUserApiKey = it.hasUserApiKey,
+                maskedApiKey = it.maskedApiKey,
+                activeDirectModel = it.activeDirectModel
             )
         }
     }
@@ -371,19 +524,32 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             _uiState.update { it.copy(requestState = AiRequestState.Loading, statusBanner = null) }
             try {
-                val jsonString = executeWithAppCheckRecovery {
-                    runWithFallback(
-                        primary = primaryPlanModel,
-                        fallback = fallbackPlanModel
-                    ) { model ->
-                        val buffer = StringBuilder()
-                        model.generateContentStream(prompt).collect { chunk ->
-                            val delta = chunk.text
-                            if (!delta.isNullOrEmpty()) {
-                                buffer.append(delta)
+                val userKeyConfig = getOrLoadUserKeyConfig()
+                val jsonString = if (userKeyConfig.isConfigured) {
+                    withTimeout(DIRECT_REQUEST_TIMEOUT_MS) {
+                        DirectGeminiClient.generateStructuredPlanJson(
+                            apiKey = userKeyConfig.apiKey,
+                            preferredModel = userKeyConfig.preferredModel,
+                            systemInstruction = automotiveSystemInstructionText,
+                            prompt = prompt,
+                            schemaJson = directPlanSchemaJson
+                        )
+                    }
+                } else {
+                    executeWithAppCheckRecovery {
+                        runWithFallback(
+                            primary = primaryPlanModel,
+                            fallback = fallbackPlanModel
+                        ) { model ->
+                            val buffer = StringBuilder()
+                            model.generateContentStream(prompt).collect { chunk ->
+                                val delta = chunk.text
+                                if (!delta.isNullOrEmpty()) {
+                                    buffer.append(delta)
+                                }
                             }
+                            buffer.toString()
                         }
-                        buffer.toString()
                     }
                 }
                 if (jsonString.isBlank()) {
@@ -459,31 +625,51 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
                     null
                 }
 
-                val historyContents = buildChatHistory(previousMessages, snapshot.planReport)
-                val outgoingMessage = content("user") {
-                    if (diagramBitmap != null) {
-                        image(diagramBitmap)
-                    }
-                    text(contextualUserText)
-                }
-
-                val replyText = executeWithAppCheckRecovery {
-                    runWithFallback(
-                        primary = primaryChatModel,
-                        fallback = fallbackChatModel
-                    ) { model ->
-                        val chat = model.startChat(history = historyContents)
-                        val buffer = StringBuilder()
-                        chat.sendMessageStream(outgoingMessage).collect { chunk ->
-                            val delta = chunk.text
-                            if (!delta.isNullOrEmpty()) {
-                                buffer.append(delta)
-                                _uiState.update { state ->
-                                    state.copy(requestState = AiRequestState.Streaming(buffer.toString()))
-                                }
+                val userKeyConfig = getOrLoadUserKeyConfig()
+                val replyText = if (userKeyConfig.isConfigured) {
+                    val directHistory = buildDirectChatHistory(previousMessages, snapshot.planReport)
+                    withTimeout(DIRECT_REQUEST_TIMEOUT_MS) {
+                        DirectGeminiClient.streamChatWithOptionalImage(
+                            apiKey = userKeyConfig.apiKey,
+                            preferredModel = userKeyConfig.preferredModel,
+                            systemInstruction = automotiveSystemInstructionText,
+                            history = directHistory,
+                            userText = contextualUserText,
+                            bitmap = diagramBitmap
+                        ) { delta ->
+                            val currentText = (_uiState.value.requestState as? AiRequestState.Streaming)?.partialText.orEmpty()
+                            _uiState.update { state ->
+                                state.copy(requestState = AiRequestState.Streaming(currentText + delta))
                             }
                         }
-                        buffer.toString()
+                    }
+                } else {
+                    val historyContents = buildChatHistory(previousMessages, snapshot.planReport)
+                    val outgoingMessage = content("user") {
+                        if (diagramBitmap != null) {
+                            image(diagramBitmap)
+                        }
+                        text(contextualUserText)
+                    }
+
+                    executeWithAppCheckRecovery {
+                        runWithFallback(
+                            primary = primaryChatModel,
+                            fallback = fallbackChatModel
+                        ) { model ->
+                            val chat = model.startChat(history = historyContents)
+                            val buffer = StringBuilder()
+                            chat.sendMessageStream(outgoingMessage).collect { chunk ->
+                                val delta = chunk.text
+                                if (!delta.isNullOrEmpty()) {
+                                    buffer.append(delta)
+                                    _uiState.update { state ->
+                                        state.copy(requestState = AiRequestState.Streaming(buffer.toString()))
+                                    }
+                                }
+                            }
+                            buffer.toString()
+                        }
                     }
                 }
                 diagramBitmap?.recycle()
@@ -539,6 +725,21 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
             history += content(if (turn.isUser) "user" else "model") {
                 text(turn.text)
             }
+        }
+        return history
+    }
+
+    private fun buildDirectChatHistory(
+        turns: List<DiagnosticChatTurn>,
+        planReport: DiagnosticPlanReport?
+    ): List<Pair<String, String>> {
+        val history = mutableListOf<Pair<String, String>>()
+        if (planReport != null && turns.isEmpty()) {
+            history += "user" to "خطة تشخيص الكود ${planReport.faultCode}"
+            history += "model" to "ملخص الكود: ${planReport.summary}. الأسباب: ${planReport.likelyCauses.joinToString("، ")}."
+        }
+        turns.takeLast(10).forEach { turn ->
+            history += (if (turn.isUser) "user" else "model") to turn.text
         }
         return history
     }
@@ -652,13 +853,24 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
     internal fun mapReadableError(e: Exception): String {
         val raw = e.localizedMessage ?: e.message.orEmpty()
         val lower = raw.lowercase()
+        if (e is DirectGeminiApiException) {
+            return when {
+                "api key" in lower || "api_key" in lower || e.httpCode == 401 ->
+                    "مفتاح Gemini API غير صحيح أو غير مفعّل. تأكد من نسخه كاملاً من Google AI Studio."
+                e.httpCode == 403 || "permission_denied" in lower ->
+                    "تم رفض المفتاح أو أنه مقيد. تأكد من تفعيل Gemini API للمفتاح في Google AI Studio."
+                e.httpCode == 429 || "quota" in lower ->
+                    "تم تجاوز حد الطلبات المجاني المؤقت على هذا المفتاح. انتظر دقيقة وحاول مجدداً."
+                else -> "خطأ من Gemini API (${e.httpCode}): ${e.message.orEmpty().take(160)}"
+            }
+        }
         val buildTag = if (BuildConfig.DEBUG) "debug" else "release"
         return when {
             "firebaseapp is not initialized" in lower ->
-                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) [$buildTag | $lastFirebaseInitDiagnostic]. تأكد من تثبيت أحدث نسخة من التطبيق وتوفر الاتصال بالإنترنت."
+                "تعذر تهيئة خدمة الذكاء الاصطناعي (Firebase) [$buildTag | $lastFirebaseInitDiagnostic]. أضف مفتاح Gemini شخصي ليعمل فوراً على هاتفك."
             "app check" in lower || "appcheck" in lower || "403" in lower -> {
                 val detail = (lastAppCheckError.ifBlank { raw }).replace('\n', ' ').trim().take(150)
-                "تعذر التحقق الأمني (App Check) [$buildTag | $lastFirebaseInitDiagnostic | $lastAppCheckDiagnostic | $detail]. تأكد من تثبيت النسخة المعتمدة وتوفر الإنترنت."
+                "يتطلب هذا الهاتف تفعيل مفتاح Gemini الشخصي للعمل خارج متجر Google Play [$buildTag | $detail]. اضغط «إعداد مفتاح Gemini» بالأسفل أو من أيقونة المفتاح بالأعلى."
             }
             "network" in lower || "unable to resolve host" in lower || "connect" in lower || "unknownhost" in lower ->
                 "لا يوجد اتصال بالإنترنت. أوقف وضع الطيران أو اتصل بالشبكة، أو استخدم مرجع الأكواد المحلي بالأسفل."

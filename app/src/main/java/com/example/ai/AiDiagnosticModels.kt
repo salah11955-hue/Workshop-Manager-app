@@ -95,7 +95,16 @@ object OfflineDtcCatalog {
 
 object DiagnosticPlanJsonParser {
     fun parse(jsonString: String, fallbackCode: String = ""): DiagnosticPlanReport {
-        val obj = org.json.JSONObject(jsonString)
+        val trimmed = jsonString.trim()
+        val obj = runCatching { org.json.JSONObject(trimmed) }.getOrElse {
+            val firstBrace = trimmed.indexOf('{')
+            val lastBrace = trimmed.lastIndexOf('}')
+            if (firstBrace in 0 until lastBrace) {
+                org.json.JSONObject(trimmed.substring(firstBrace, lastBrace + 1))
+            } else {
+                throw it
+            }
+        }
         val causesArr = obj.optJSONArray("likelyCauses")
         val causes = buildList {
             if (causesArr != null) {

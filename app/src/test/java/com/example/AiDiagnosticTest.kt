@@ -135,7 +135,64 @@ class AiDiagnosticTest {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         val vm = com.example.ai.AiDiagnosticViewModel(app)
         val mapped = vm.mapReadableError(IllegalStateException("403 App Check token rejected"))
-        assertTrue(mapped.contains("App Check"))
-        assertTrue(mapped.contains(com.example.ai.lastAppCheckDiagnostic))
+        assertTrue(mapped.contains("مفتاح Gemini"))
+
+        val invalidKeyMsg = vm.mapReadableError(
+            com.example.ai.DirectGeminiApiException(
+                httpCode = 400,
+                apiStatus = "INVALID_ARGUMENT",
+                message = "API key not valid. Please pass a valid API key."
+            )
+        )
+        assertTrue(invalidKeyMsg.contains("غير صحيح"))
+    }
+
+    @Test
+    fun `user api key config persists locally and direct gemini helpers parse models and responses`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        AiDiagnosticStorage.saveUserApiKeyConfig(
+            context = context,
+            apiKey = "AIzaSyTestKeyExample123456",
+            preferredModel = "gemini-2.5-flash"
+        )
+        val loaded = AiDiagnosticStorage.loadUserApiKeyConfig(context)
+        assertTrue(loaded.isConfigured)
+        assertEquals("AIzaSyTestKeyExample123456", loaded.apiKey)
+        assertEquals("gemini-2.5-flash", loaded.preferredModel)
+        assertEquals("AIzaSy••••3456", AiDiagnosticStorage.maskApiKey(loaded.apiKey))
+
+        AiDiagnosticStorage.clearUserApiKeyConfig(context)
+        val cleared = AiDiagnosticStorage.loadUserApiKeyConfig(context)
+        assertEquals("", cleared.apiKey)
+        assertTrue(!cleared.isConfigured)
+
+        val modelsJson = """
+            {
+              "models": [
+                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}
+              ]
+            }
+        """.trimIndent()
+        val parsedModels = com.example.ai.DirectGeminiClient.extractGenerateModelsFromJson(modelsJson)
+        assertEquals(listOf("gemini-2.5-pro", "gemini-2.5-flash"), parsedModels)
+        assertEquals("gemini-2.5-flash", com.example.ai.DirectGeminiClient.pickBestModel(parsedModels))
+
+        val responseJson = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {"text": "internal thought", "thought": true},
+                      {"text": "الفيوز رقم 14"}
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("الفيوز رقم 14", com.example.ai.DirectGeminiClient.extractTextFromResponseJson(responseJson))
     }
 }

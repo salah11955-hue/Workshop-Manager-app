@@ -32,10 +32,12 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -95,8 +97,12 @@ import com.example.ui.components.rememberCameraCaptureLauncher
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.RacingOrange
+import com.example.ui.theme.StatusAmber
+import com.example.ui.theme.StatusAmberBg
 import com.example.ui.theme.StatusBlue
 import com.example.ui.theme.StatusBlueBg
+import com.example.ui.theme.StatusEmerald
+import com.example.ui.theme.StatusEmeraldBg
 import com.example.util.ArabicFormatters
 import java.io.File
 
@@ -113,8 +119,13 @@ fun AiDiagnosticLabScreen(
     val uiState by aiViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAboutCreator by rememberSaveable { mutableStateOf(false) }
+    var showApiKeyDialog by rememberSaveable { mutableStateOf(false) }
     var showOrderImportPicker by rememberSaveable { mutableStateOf(false) }
     var zoomImagePath by rememberSaveable { mutableStateOf<String?>(null) }
+    val openApiKeySetup: () -> Unit = {
+        aiViewModel.clearApiKeyDialogFeedback()
+        showApiKeyDialog = true
+    }
 
     val launchDiagramCamera = rememberCameraCaptureLauncher { uri ->
         aiViewModel.attachDiagramImageUri(uri)
@@ -190,6 +201,16 @@ fun AiDiagnosticLabScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = openApiKeySetup,
+                        modifier = Modifier.testTag("ai_lab_api_key_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = "إعداد مفتاح Gemini",
+                            tint = if (uiState.hasUserApiKey) StatusEmerald else RacingOrange
+                        )
+                    }
+                    IconButton(
                         onClick = { aiViewModel.startNewSession() },
                         modifier = Modifier.testTag("ai_lab_new_session_btn")
                     ) {
@@ -241,6 +262,57 @@ fun AiDiagnosticLabScreen(
                     }
                 }
 
+                Surface(
+                    onClick = openApiKeySetup,
+                    shape = MaterialTheme.shapes.small,
+                    color = if (uiState.hasUserApiKey) StatusEmeraldBg else StatusAmberBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (uiState.hasUserApiKey) StatusEmerald.copy(alpha = 0.4f) else StatusAmber.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                        .testTag(if (uiState.hasUserApiKey) "ai_key_status_strip" else "ai_key_setup_strip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.hasUserApiKey) Icons.Rounded.CheckCircle else Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = if (uiState.hasUserApiKey) StatusEmerald else Color(0xFFB45309),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (uiState.hasUserApiKey) {
+                                    "متصل بالمفتاح المباشر (${uiState.maskedApiKey})"
+                                } else {
+                                    "للتشغيل الفوري على أي هاتف: أضف مفتاح Gemini"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (uiState.hasUserApiKey) Color(0xFF065F46) else Color(0xFF78350F),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = if (uiState.hasUserApiKey) "تعديل" else "إدخال",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (uiState.hasUserApiKey) StatusEmerald else RacingOrange
+                        )
+                    }
+                }
+
                 when (uiState.activeSection) {
                     AiLabSection.DTC_DIAGNOSIS -> DtcDiagnosisTab(
                         uiState = uiState,
@@ -252,7 +324,8 @@ fun AiDiagnosticLabScreen(
                         onAnalyzeStructured = { aiViewModel.analyzeFaultCodeStructured() },
                         onSendFollowUp = { text -> aiViewModel.sendDiagnosticMessage(text, includeActiveDiagram = false) },
                         onOfflineSearchChange = { aiViewModel.updateOfflineSearchQuery(it) },
-                        onDismissError = { aiViewModel.resetErrorState() }
+                        onDismissError = { aiViewModel.resetErrorState() },
+                        onOpenApiKeySetup = openApiKeySetup
                     )
                     AiLabSection.WIRING_DIAGRAMS -> WiringDiagramsTab(
                         uiState = uiState,
@@ -272,7 +345,8 @@ fun AiDiagnosticLabScreen(
                         onAnalyzeWiringPrompt = { question ->
                             aiViewModel.sendDiagnosticMessage(question, includeActiveDiagram = true)
                         },
-                        onDismissError = { aiViewModel.resetErrorState() }
+                        onDismissError = { aiViewModel.resetErrorState() },
+                        onOpenApiKeySetup = openApiKeySetup
                     )
                     AiLabSection.SAVED_SESSIONS -> SavedDiagnosticSessionsTab(
                         uiState = uiState,
@@ -334,6 +408,20 @@ fun AiDiagnosticLabScreen(
     if (showAboutCreator) {
         AiLabAboutCreatorDialog(onDismiss = { showAboutCreator = false })
     }
+
+    if (showApiKeyDialog) {
+        AiGeminiApiKeyDialog(
+            hasUserApiKey = uiState.hasUserApiKey,
+            maskedApiKey = uiState.maskedApiKey,
+            activeDirectModel = uiState.activeDirectModel,
+            isVerifying = uiState.isVerifyingApiKey,
+            feedbackMessage = uiState.apiKeyDialogMessage,
+            feedbackIsError = uiState.apiKeyDialogIsError,
+            onVerifyAndSave = { key -> aiViewModel.verifyAndSaveApiKey(key) },
+            onClearKey = { aiViewModel.clearSavedApiKey() },
+            onDismiss = { showApiKeyDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -347,7 +435,8 @@ private fun DtcDiagnosisTab(
     onAnalyzeStructured: () -> Unit,
     onSendFollowUp: (String) -> Unit,
     onOfflineSearchChange: (String) -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    onOpenApiKeySetup: () -> Unit
 ) {
     var followUpInput by rememberSaveable { mutableStateOf("") }
     val isBusy = uiState.requestState is AiRequestState.Loading || uiState.requestState is AiRequestState.Streaming
@@ -487,7 +576,8 @@ private fun DtcDiagnosisTab(
             item {
                 AiRequestStatusBanner(
                     requestState = uiState.requestState,
-                    onDismissError = onDismissError
+                    onDismissError = onDismissError,
+                    onOpenApiKeySetup = onOpenApiKeySetup
                 )
             }
         }
@@ -648,7 +738,8 @@ private fun WiringDiagramsTab(
     onZoomDiagram: (String) -> Unit,
     onClearDiagram: () -> Unit,
     onAnalyzeWiringPrompt: (String) -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    onOpenApiKeySetup: () -> Unit
 ) {
     var wiringQuestion by rememberSaveable { mutableStateOf("") }
     val isBusy = uiState.requestState is AiRequestState.Loading || uiState.requestState is AiRequestState.Streaming
@@ -880,7 +971,8 @@ private fun WiringDiagramsTab(
             item {
                 AiRequestStatusBanner(
                     requestState = uiState.requestState,
-                    onDismissError = onDismissError
+                    onDismissError = onDismissError,
+                    onOpenApiKeySetup = onOpenApiKeySetup
                 )
             }
         }

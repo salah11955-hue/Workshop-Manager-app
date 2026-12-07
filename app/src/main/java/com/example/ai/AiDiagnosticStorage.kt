@@ -8,14 +8,27 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+
+private val Context.aiDiagnosticPrefsDataStore by preferencesDataStore(name = "ai_diagnostic_prefs")
+
+data class UserApiKeyConfig(
+    val apiKey: String = "",
+    val preferredModel: String = ""
+) {
+    val isConfigured: Boolean get() = apiKey.isNotBlank()
+}
 
 data class PdfRenderResult(
     val imagePath: String,
@@ -24,6 +37,53 @@ data class PdfRenderResult(
 )
 
 object AiDiagnosticStorage {
+
+    private val KEY_USER_GEMINI_API_KEY = stringPreferencesKey("user_gemini_api_key")
+    private val KEY_PREFERRED_GEMINI_MODEL = stringPreferencesKey("preferred_gemini_model")
+
+    suspend fun loadUserApiKeyConfig(context: Context): UserApiKeyConfig = withContext(Dispatchers.IO) {
+        runCatching {
+            val prefs = context.applicationContext.aiDiagnosticPrefsDataStore.data.first()
+            UserApiKeyConfig(
+                apiKey = prefs[KEY_USER_GEMINI_API_KEY].orEmpty().trim(),
+                preferredModel = prefs[KEY_PREFERRED_GEMINI_MODEL].orEmpty().trim()
+            )
+        }.getOrDefault(UserApiKeyConfig())
+    }
+
+    suspend fun saveUserApiKeyConfig(
+        context: Context,
+        apiKey: String,
+        preferredModel: String
+    ) = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val cleanModel = preferredModel.trim()
+        context.applicationContext.aiDiagnosticPrefsDataStore.edit { prefs ->
+            if (cleanKey.isBlank()) {
+                prefs.remove(KEY_USER_GEMINI_API_KEY)
+            } else {
+                prefs[KEY_USER_GEMINI_API_KEY] = cleanKey
+            }
+            if (cleanModel.isBlank()) {
+                prefs.remove(KEY_PREFERRED_GEMINI_MODEL)
+            } else {
+                prefs[KEY_PREFERRED_GEMINI_MODEL] = cleanModel
+            }
+        }
+    }
+
+    suspend fun clearUserApiKeyConfig(context: Context) = withContext(Dispatchers.IO) {
+        context.applicationContext.aiDiagnosticPrefsDataStore.edit { prefs ->
+            prefs.remove(KEY_USER_GEMINI_API_KEY)
+            prefs.remove(KEY_PREFERRED_GEMINI_MODEL)
+        }
+    }
+
+    fun maskApiKey(key: String): String {
+        val clean = key.trim()
+        if (clean.length <= 8) return if (clean.isEmpty()) "" else "••••"
+        return "${clean.take(6)}••••${clean.takeLast(4)}"
+    }
 
     private val moshi: Moshi = Moshi.Builder()
         .addLast(KotlinJsonAdapterFactory())

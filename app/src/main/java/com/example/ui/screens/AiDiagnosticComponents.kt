@@ -18,24 +18,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ElectricalServices
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,8 +63,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -80,7 +93,8 @@ import java.io.File
 @Composable
 fun AiRequestStatusBanner(
     requestState: AiRequestState,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    onOpenApiKeySetup: (() -> Unit)? = null
 ) {
     when (requestState) {
         AiRequestState.Loading -> {
@@ -156,23 +170,45 @@ fun AiRequestStatusBanner(
                     .fillMaxWidth()
                     .testTag("ai_error_card")
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = StatusCrimson)
-                    Text(
-                        text = requestState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF7F1D1D),
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = onDismissError,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("إغلاق", color = StatusCrimson)
+                        Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = StatusCrimson)
+                        Text(
+                            text = requestState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF7F1D1D),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (onOpenApiKeySetup != null) {
+                            FilledTonalButton(
+                                onClick = onOpenApiKeySetup,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("ai_error_open_key_btn")
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("إعداد مفتاح Gemini", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        TextButton(
+                            onClick = onDismissError,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("إغلاق", color = StatusCrimson)
+                        }
                     }
                 }
             }
@@ -607,3 +643,176 @@ fun AiLabAboutCreatorDialog(onDismiss: () -> Unit) {
         }
     )
 }
+
+@Composable
+fun AiGeminiApiKeyDialog(
+    hasUserApiKey: Boolean,
+    maskedApiKey: String,
+    activeDirectModel: String,
+    isVerifying: Boolean,
+    feedbackMessage: String?,
+    feedbackIsError: Boolean,
+    onVerifyAndSave: (String) -> Unit,
+    onClearKey: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var apiKeyInput by remember { mutableStateOf("") }
+    var showKeyText by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+
+    AlertDialog(
+        onDismissRequest = { if (!isVerifying) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Key,
+                contentDescription = null,
+                tint = if (hasUserApiKey) StatusEmerald else RacingOrange,
+                modifier = Modifier.size(30.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "تشغيل المشخص الذكي بمفتاح Gemini",
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (hasUserApiKey) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = StatusEmeraldBg,
+                        border = BorderStroke(1.dp, StatusEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StatusEmerald, modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "المفتاح مفعّل: $maskedApiKey",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF065F46)
+                                )
+                                if (activeDirectModel.isNotBlank()) {
+                                    Text(
+                                        text = "النموذج النشط: $activeDirectModel",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF065F46)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "لعمل المشخص الذكي مباشرة على أي هاتف دون قيود متجر Google Play:",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Text(
+                    text = "1. افتح Google AI Studio وأنشئ مفتاح API مجاني.\n2. انسخ المفتاح (يبدأ بـ AIza) والصقه بالأسفل.\n3. يُحفظ المفتاح على جهازك فقط.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        runCatching { uriHandler.openUri("https://aistudio.google.com/apikey") }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_open_aistudio_key_url_btn")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("الحصول على مفتاح مجاني من Google AI Studio", style = MaterialTheme.typography.labelSmall)
+                }
+
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = { Text(if (hasUserApiKey) "استبدال المفتاح بمفتاح جديد" else "الصق مفتاح Gemini API هنا") },
+                    placeholder = { Text("AIzaSy...") },
+                    singleLine = true,
+                    enabled = !isVerifying,
+                    visualTransformation = if (showKeyText) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKeyText = !showKeyText }) {
+                            Icon(
+                                imageVector = if (showKeyText) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showKeyText) "إخفاء المفتاح" else "إظهار المفتاح"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_api_key_input")
+                )
+
+                if (!feedbackMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = if (feedbackIsError) StatusCrimsonBg else StatusEmeraldBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = feedbackMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (feedbackIsError) Color(0xFF7F1D1D) else Color(0xFF065F46),
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+
+                if (hasUserApiKey) {
+                    TextButton(
+                        onClick = onClearKey,
+                        enabled = !isVerifying,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .testTag("ai_api_key_clear_btn")
+                    ) {
+                        Text("إزالة المفتاح المحفوظ", color = StatusCrimson, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onVerifyAndSave(apiKeyInput) },
+                enabled = !isVerifying && apiKeyInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = RacingOrange, contentColor = Color.White),
+                modifier = Modifier.testTag("ai_api_key_save_btn")
+            ) {
+                if (isVerifying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("جاري الفحص...")
+                } else {
+                    Text("فحص وحفظ المفتاح")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isVerifying
+            ) {
+                Text("إغلاق")
+            }
+        }
+    )
+}
+
