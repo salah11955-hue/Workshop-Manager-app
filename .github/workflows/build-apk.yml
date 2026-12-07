@@ -75,6 +75,9 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          echo "=== Release Signing Certificate Fingerprints (Public) ==="
+          keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" | grep -E "Alias name:|SHA1:|SHA-1:|SHA256:|SHA-256:" || true
+          echo "========================================================="
           ./gradlew assembleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Upload Signed Release APK Artifact
