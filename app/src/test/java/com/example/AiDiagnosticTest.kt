@@ -195,4 +195,17 @@ class AiDiagnosticTest {
         """.trimIndent()
         assertEquals("الفيوز رقم 14", com.example.ai.DirectGeminiClient.extractTextFromResponseJson(responseJson))
     }
+
+    @Test
+    fun `renderLocalPdfPageToImage returns helpful Arabic error when file is missing or unreadable`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val missingResult = AiDiagnosticStorage.renderLocalPdfPageToImage(
+            context = context,
+            localPdfPath = "/tmp/does_not_exist_wiring.pdf",
+            pageIndex = 0
+        )
+        assertTrue(missingResult.isFailure)
+        val msg = missingResult.exceptionOrNull()?.message ?: ""
+        assertTrue("Expected Arabic error message, got: $msg", msg.contains("تعذر"))
+    }
 }

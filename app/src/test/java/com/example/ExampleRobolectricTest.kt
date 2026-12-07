@@ -598,6 +598,59 @@ class ExampleRobolectricTest {
       db.close()
     }
   }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  fun `workshop settings provide exact contact footer defaults and branded footer renders across documents`() {
+    val settings = com.example.model.WorkshopSettings()
+    assertEquals("لصيانة وفحص السيارات بأحدث الأجهزة الإلكترونية", settings.workshopTagline)
+    assertEquals("صنعاء - بيت معياد - شارع 45 - قبل مطعم الخطيب", settings.workshopAddress)
+    assertEquals("775008077", settings.workshopPrimaryPhone)
+    assertEquals("775254589 - 775001082", settings.workshopSecondaryPhones)
+    assertEquals("khobara.hy@gmail.com", settings.workshopEmail)
+
+    // Verify pagination thresholds reserve space for the 74pt branded footer band
+    assertFalse(InvoicePdfGenerator.shouldStartContinuationPage(500f, reserveSummaryBox = true))
+    assertTrue(InvoicePdfGenerator.shouldStartContinuationPage(570f, reserveSummaryBox = true))
+    assertFalse(InvoicePdfGenerator.shouldStartContinuationPage(700f, reserveSummaryBox = false))
+    assertTrue(InvoicePdfGenerator.shouldStartContinuationPage(725f, reserveSummaryBox = false))
+
+    val sampleLogo = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).apply {
+      eraseColor(Color.rgb(25, 118, 210))
+    }
+    val pageBitmap = Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888).apply {
+      eraseColor(Color.WHITE)
+    }
+    val canvas = android.graphics.Canvas(pageBitmap)
+    InvoicePdfGenerator.drawWorkshopBrandedFooter(
+      canvas = canvas,
+      logoBitmap = sampleLogo,
+      workshopName = settings.workshopName,
+      settings = settings,
+      cairoTypeface = android.graphics.Typeface.DEFAULT,
+      pageNumber = 1,
+      captionText = "تقرير الفحص وعرض السعر والفاتورة"
+    )
+
+    val navyBg = Color.parseColor("#0A1D33")
+    // Verify dark navy card interior exists in the footer band
+    assertEquals(navyBg, pageBitmap.getPixel(270, 770))
+
+    // Verify clear workshop logo was drawn inside left logo box (46..102, 763..819)
+    val logoCenterPixel = pageBitmap.getPixel(74, 791)
+    assertTrue("Expected workshop logo pixels inside footer", logoCenterPixel != navyBg && logoCenterPixel != Color.WHITE)
+
+    // Verify contact badges & contact text pixels appear in right half (x = 290..545, y = 760..825)
+    var rightHalfNonBgPixels = 0
+    for (x in 290..545) {
+      for (y in 760..825) {
+        if (pageBitmap.getPixel(x, y) != navyBg) {
+          rightHalfNonBgPixels++
+        }
+      }
+    }
+    assertTrue("Expected contact badges and text in footer right half", rightHalfNonBgPixels > 100)
+  }
 }
 
 

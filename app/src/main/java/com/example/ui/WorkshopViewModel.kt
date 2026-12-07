@@ -720,7 +720,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                         order = order,
                         workshopName = settings.workshopName,
                         currency = settings.currencyLabel,
-                        distanceUnit = order.odometerUnit
+                        distanceUnit = order.odometerUnit,
+                        settings = settings
                     )
                 }
                 result.onSuccess { uri ->
@@ -751,7 +752,8 @@ class WorkshopViewModel(application: Application) : AndroidViewModel(application
                         context = context,
                         order = order,
                         workshopName = settings.workshopName,
-                        distanceUnit = order.odometerUnit
+                        distanceUnit = order.odometerUnit,
+                        settings = settings
                     )
                 }
                 result.onSuccess { uri ->

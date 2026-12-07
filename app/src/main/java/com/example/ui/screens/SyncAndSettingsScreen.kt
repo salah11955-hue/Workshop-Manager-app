@@ -143,6 +143,21 @@ fun SyncAndSettingsScreen(
     var workshopName by rememberSaveable(uiState.settings.workshopName) {
         mutableStateOf(uiState.settings.workshopName)
     }
+    var workshopTagline by rememberSaveable(uiState.settings.workshopTagline) {
+        mutableStateOf(uiState.settings.workshopTagline)
+    }
+    var workshopAddress by rememberSaveable(uiState.settings.workshopAddress) {
+        mutableStateOf(uiState.settings.workshopAddress)
+    }
+    var workshopPrimaryPhone by rememberSaveable(uiState.settings.workshopPrimaryPhone) {
+        mutableStateOf(uiState.settings.workshopPrimaryPhone)
+    }
+    var workshopSecondaryPhones by rememberSaveable(uiState.settings.workshopSecondaryPhones) {
+        mutableStateOf(uiState.settings.workshopSecondaryPhones)
+    }
+    var workshopEmail by rememberSaveable(uiState.settings.workshopEmail) {
+        mutableStateOf(uiState.settings.workshopEmail)
+    }
     var deviceLabel by rememberSaveable(uiState.settings.deviceLabel) {
         mutableStateOf(uiState.settings.deviceLabel)
     }
@@ -909,6 +924,52 @@ fun SyncAndSettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    OutlinedTextField(
+                        value = workshopTagline,
+                        onValueChange = { workshopTagline = it },
+                        label = { Text("وصف الورشة (تذييل الفواتير والتقارير)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = workshopAddress,
+                        onValueChange = { workshopAddress = it },
+                        label = { Text("عنوان الورشة (تذييل الفواتير والتقارير)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = workshopPrimaryPhone,
+                            onValueChange = { workshopPrimaryPhone = it },
+                            label = { Text("الهاتف الرئيسي") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = workshopSecondaryPhones,
+                            onValueChange = { workshopSecondaryPhones = it },
+                            label = { Text("أرقام التواصل الإضافية") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.4f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = workshopEmail,
+                        onValueChange = { workshopEmail = it },
+                        label = { Text("البريد الإلكتروني في التذييل") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -990,6 +1051,11 @@ fun SyncAndSettingsScreen(
                                 onSaveSettings(
                                     uiState.settings.copy(
                                         workshopName = workshopName,
+                                        workshopTagline = workshopTagline,
+                                        workshopAddress = workshopAddress,
+                                        workshopPrimaryPhone = workshopPrimaryPhone,
+                                        workshopSecondaryPhones = workshopSecondaryPhones,
+                                        workshopEmail = workshopEmail,
                                         deviceLabel = deviceLabel,
                                         currencyLabel = currencyLabel,
                                         themeMode = themeMode,

@@ -74,6 +74,7 @@ data class AiDiagnosticUiState(
     val offlineSearchQuery: String = "",
     val activeDiagramPath: String? = null,
     val activePdfUriString: String? = null,
+    val activePdfLocalPath: String? = null,
     val activePdfPageIndex: Int = 0,
     val activePdfTotalPages: Int = 0,
     val planReport: DiagnosticPlanReport? = null,
@@ -418,6 +419,7 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
                 messages = session.messages,
                 activeDiagramPath = session.diagramPaths.lastOrNull(),
                 activePdfUriString = null,
+                activePdfLocalPath = null,
                 activePdfTotalPages = 0,
                 requestState = AiRequestState.Idle,
                 statusBanner = "تم استعادة جلسة التشخيص"
@@ -441,6 +443,7 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
                     it.copy(
                         activeDiagramPath = savedPath,
                         activePdfUriString = null,
+                        activePdfLocalPath = null,
                         activePdfTotalPages = 0,
                         activeSection = AiLabSection.WIRING_DIAGRAMS,
                         statusBanner = "تم إرفاق صورة المخطط الكهربائي بنجاح"
@@ -468,6 +471,7 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
                     it.copy(
                         activeDiagramPath = rendered.imagePath,
                         activePdfUriString = uri.toString(),
+                        activePdfLocalPath = rendered.localPdfPath,
                         activePdfPageIndex = rendered.pageIndex,
                         activePdfTotalPages = rendered.totalPages,
                         activeSection = AiLabSection.WIRING_DIAGRAMS,
@@ -484,12 +488,37 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun switchPdfPage(delta: Int) {
-        val pdfUriStr = _uiState.value.activePdfUriString ?: return
-        val total = _uiState.value.activePdfTotalPages
+        val snapshot = _uiState.value
+        val total = snapshot.activePdfTotalPages
         if (total <= 1) return
-        val target = (_uiState.value.activePdfPageIndex + delta).coerceIn(0, total - 1)
-        if (target == _uiState.value.activePdfPageIndex) return
-        attachPdfWiringUri(Uri.parse(pdfUriStr), target)
+        val target = (snapshot.activePdfPageIndex + delta).coerceIn(0, total - 1)
+        if (target == snapshot.activePdfPageIndex) return
+
+        val localPath = snapshot.activePdfLocalPath
+        if (!localPath.isNullOrBlank()) {
+            viewModelScope.launch {
+                _uiState.update { it.copy(requestState = AiRequestState.Loading) }
+                val result = AiDiagnosticStorage.renderLocalPdfPageToImage(getApplication(), localPath, target)
+                result.onSuccess { rendered ->
+                    _uiState.update {
+                        it.copy(
+                            activeDiagramPath = rendered.imagePath,
+                            activePdfPageIndex = rendered.pageIndex,
+                            activePdfTotalPages = rendered.totalPages,
+                            requestState = AiRequestState.Idle,
+                            statusBanner = "تم تجهيز صفحة ${rendered.pageIndex + 1} من ${rendered.totalPages} من ملف المخطط"
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(requestState = AiRequestState.Error(err.localizedMessage ?: "تعذر فتح صفحة المخطط"))
+                    }
+                }
+            }
+        } else {
+            val pdfUriStr = snapshot.activePdfUriString ?: return
+            attachPdfWiringUri(Uri.parse(pdfUriStr), target)
+        }
     }
 
     fun clearActiveDiagram() {
@@ -497,6 +526,7 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
             it.copy(
                 activeDiagramPath = null,
                 activePdfUriString = null,
+                activePdfLocalPath = null,
                 activePdfPageIndex = 0,
                 activePdfTotalPages = 0
             )

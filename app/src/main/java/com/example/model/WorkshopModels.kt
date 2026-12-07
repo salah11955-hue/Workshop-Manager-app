@@ -339,6 +339,11 @@ object InvoiceCalculator {
 
 data class WorkshopSettings(
     val workshopName: String = "خبراء هونداي وفورد لصيانة السيارات",
+    val workshopTagline: String = "لصيانة وفحص السيارات بأحدث الأجهزة الإلكترونية",
+    val workshopAddress: String = "صنعاء - بيت معياد - شارع 45 - قبل مطعم الخطيب",
+    val workshopPrimaryPhone: String = "775008077",
+    val workshopSecondaryPhones: String = "775254589 - 775001082",
+    val workshopEmail: String = "khobara.hy@gmail.com",
     val deviceLabel: String = "جهاز الاستقبال",
     val currencyLabel: String = "ر.س",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,

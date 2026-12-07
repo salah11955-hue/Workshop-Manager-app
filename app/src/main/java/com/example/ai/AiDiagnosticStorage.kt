@@ -32,6 +32,7 @@ data class UserApiKeyConfig(
 
 data class PdfRenderResult(
     val imagePath: String,
+    val localPdfPath: String,
     val pageIndex: Int,
     val totalPages: Int
 )
@@ -103,6 +104,9 @@ object AiDiagnosticStorage {
     private fun diagramsDir(context: Context): File =
         File(context.filesDir, "ai_diagnostic/diagrams").apply { mkdirs() }
 
+    private fun pdfsDir(context: Context): File =
+        File(context.filesDir, "ai_diagnostic/pdfs").apply { mkdirs() }
+
     suspend fun loadSessions(context: Context): List<SavedDiagnosticSession> = withContext(Dispatchers.IO) {
         runCatching {
             val file = sessionsFile(context)
@@ -122,8 +126,15 @@ object AiDiagnosticStorage {
 
     suspend fun copyDiagramImageFromUri(context: Context, sourceUri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val rawBitmap = context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                BitmapFactory.decodeStream(input)
+            val rawBitmap = try {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    BitmapFactory.decodeStream(input)
+                }
+            } catch (sec: SecurityException) {
+                throw IllegalStateException(
+                    "تعذر الوصول إلى الصورة بسبب قيود صلاحيات هذا المجلد. انقل الصورة إلى المعرض أو التنزيلات وحاول مجدداً.",
+                    sec
+                )
             } ?: throw IllegalArgumentException("تعذر قراءة ملف الصورة المحدد")
 
             val scaled = scaleBitmapIfNeeded(rawBitmap, maxDimension = 1800)
@@ -144,38 +155,72 @@ object AiDiagnosticStorage {
         pageIndex: Int = 0
     ): Result<PdfRenderResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val cachedPdf = File(context.cacheDir, "ai_pdf_cache.pdf")
-            context.contentResolver.openInputStream(pdfUri)?.use { input ->
-                FileOutputStream(cachedPdf).use { out ->
-                    input.copyTo(out)
-                }
-            } ?: throw IllegalArgumentException("تعذر فتح ملف المخطط PDF")
-
-            val pfd = ParcelFileDescriptor.open(cachedPdf, ParcelFileDescriptor.MODE_READ_ONLY)
-            pfd.use { descriptor ->
-                PdfRenderer(descriptor).use { renderer ->
-                    val pageCount = renderer.pageCount
-                    if (pageCount <= 0) throw IllegalArgumentException("ملف PDF لا يحتوي على صفحات")
-                    val safeIndex = pageIndex.coerceIn(0, pageCount - 1)
-                    renderer.openPage(safeIndex).use { page ->
-                        val scale = (1800f / maxOf(page.width, page.height).coerceAtLeast(1)).coerceIn(1.2f, 3.0f)
-                        val widthPx = (page.width * scale).toInt().coerceIn(800, 2200)
-                        val heightPx = (page.height * scale).toInt().coerceIn(800, 2200)
-                        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-                        Canvas(bitmap).drawColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-
-                        val outFile = File(diagramsDir(context), "pdf_p${safeIndex + 1}_${UUID.randomUUID()}.jpg")
-                        FileOutputStream(outFile).use { fos ->
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos)
-                        }
-                        bitmap.recycle()
-                        PdfRenderResult(
-                            imagePath = outFile.absolutePath,
-                            pageIndex = safeIndex,
-                            totalPages = pageCount
-                        )
+            val cachedPdf = File(pdfsDir(context), "wiring_${UUID.randomUUID()}.pdf")
+            try {
+                val copied = context.contentResolver.openInputStream(pdfUri)?.use { input ->
+                    FileOutputStream(cachedPdf).use { out ->
+                        input.copyTo(out)
                     }
+                } ?: throw IllegalArgumentException("تعذر فتح ملف المخطط PDF")
+                if (copied <= 0L) {
+                    cachedPdf.delete()
+                    throw IllegalArgumentException("ملف PDF المحدد فارغ أو تعذر قراءته")
+                }
+            } catch (sec: SecurityException) {
+                cachedPdf.delete()
+                throw IllegalStateException(
+                    "تعذر الوصول إلى ملف PDF في هذا المجلد بسبب قيود النظام. انسخ الملف إلى مجلد التنزيلات (Downloads) أو اختره عبر تطبيق مدير الملفات.",
+                    sec
+                )
+            }
+
+            renderLocalPdfPageToImage(context, cachedPdf.absolutePath, pageIndex).getOrThrow()
+        }
+    }
+
+    suspend fun renderLocalPdfPageToImage(
+        context: Context,
+        localPdfPath: String,
+        pageIndex: Int = 0
+    ): Result<PdfRenderResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val localFile = File(localPdfPath)
+            if (!localFile.exists() || localFile.length() <= 0L) {
+                throw IllegalArgumentException("تعذر العثور على نسخة ملف PDF المحلية. أعد اختيار الملف.")
+            }
+
+            val pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            pfd.use { descriptor ->
+                try {
+                    PdfRenderer(descriptor).use { renderer ->
+                        val pageCount = renderer.pageCount
+                        if (pageCount <= 0) throw IllegalArgumentException("ملف PDF لا يحتوي على صفحات")
+                        val safeIndex = pageIndex.coerceIn(0, pageCount - 1)
+                        renderer.openPage(safeIndex).use { page ->
+                            val scale = (1800f / maxOf(page.width, page.height).coerceAtLeast(1)).coerceIn(1.2f, 3.0f)
+                            val widthPx = (page.width * scale).toInt().coerceIn(800, 2200)
+                            val heightPx = (page.height * scale).toInt().coerceIn(800, 2200)
+                            val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+                            Canvas(bitmap).drawColor(Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                            val outFile = File(diagramsDir(context), "pdf_p${safeIndex + 1}_${UUID.randomUUID()}.jpg")
+                            FileOutputStream(outFile).use { fos ->
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                            }
+                            bitmap.recycle()
+                            PdfRenderResult(
+                                imagePath = outFile.absolutePath,
+                                localPdfPath = localPdfPath,
+                                pageIndex = safeIndex,
+                                totalPages = pageCount
+                            )
+                        }
+                    }
+                } catch (e: SecurityException) {
+                    throw IllegalArgumentException("ملف PDF محمي بكلمة مرور ولا يمكن فتحه مباشرة.", e)
+                } catch (e: java.io.IOException) {
+                    throw IllegalArgumentException("الملف المختار ليس ملف PDF صالحاً أو أنه تالف.", e)
                 }
             }
         }

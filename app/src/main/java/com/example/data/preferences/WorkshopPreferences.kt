@@ -21,6 +21,11 @@ private val Context.workshopDataStore: DataStore<Preferences> by preferencesData
 class WorkshopPreferences(private val context: Context) {
     private object Keys {
         val WORKSHOP_NAME = stringPreferencesKey("workshop_name")
+        val WORKSHOP_TAGLINE = stringPreferencesKey("workshop_tagline")
+        val WORKSHOP_ADDRESS = stringPreferencesKey("workshop_address")
+        val WORKSHOP_PRIMARY_PHONE = stringPreferencesKey("workshop_primary_phone")
+        val WORKSHOP_SECONDARY_PHONES = stringPreferencesKey("workshop_secondary_phones")
+        val WORKSHOP_EMAIL = stringPreferencesKey("workshop_email")
         val DEVICE_LABEL = stringPreferencesKey("device_label")
         val CURRENCY_LABEL = stringPreferencesKey("currency_label")
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -43,6 +48,11 @@ class WorkshopPreferences(private val context: Context) {
         val storedPassword = prefs[Keys.APP_PASSWORD] ?: ""
         WorkshopSettings(
             workshopName = prefs[Keys.WORKSHOP_NAME] ?: "خبراء هونداي وفورد لصيانة السيارات",
+            workshopTagline = prefs[Keys.WORKSHOP_TAGLINE] ?: "لصيانة وفحص السيارات بأحدث الأجهزة الإلكترونية",
+            workshopAddress = prefs[Keys.WORKSHOP_ADDRESS] ?: "صنعاء - بيت معياد - شارع 45 - قبل مطعم الخطيب",
+            workshopPrimaryPhone = prefs[Keys.WORKSHOP_PRIMARY_PHONE] ?: "775008077",
+            workshopSecondaryPhones = prefs[Keys.WORKSHOP_SECONDARY_PHONES] ?: "775254589 - 775001082",
+            workshopEmail = prefs[Keys.WORKSHOP_EMAIL] ?: "khobara.hy@gmail.com",
             deviceLabel = prefs[Keys.DEVICE_LABEL] ?: android.os.Build.MODEL.orEmpty().ifBlank { "جهاز الورشة" },
             currencyLabel = prefs[Keys.CURRENCY_LABEL] ?: "ر.س",
             themeMode = runCatching { AppThemeMode.valueOf(themeStr) }.getOrDefault(AppThemeMode.SYSTEM),
@@ -61,6 +71,11 @@ class WorkshopPreferences(private val context: Context) {
     suspend fun updateSettings(settings: WorkshopSettings) {
         context.workshopDataStore.edit { prefs ->
             prefs[Keys.WORKSHOP_NAME] = settings.workshopName.trim().ifBlank { "ورشة الصيانة" }
+            prefs[Keys.WORKSHOP_TAGLINE] = settings.workshopTagline.trim().ifBlank { "لصيانة وفحص السيارات بأحدث الأجهزة الإلكترونية" }
+            prefs[Keys.WORKSHOP_ADDRESS] = settings.workshopAddress.trim()
+            prefs[Keys.WORKSHOP_PRIMARY_PHONE] = settings.workshopPrimaryPhone.trim()
+            prefs[Keys.WORKSHOP_SECONDARY_PHONES] = settings.workshopSecondaryPhones.trim()
+            prefs[Keys.WORKSHOP_EMAIL] = settings.workshopEmail.trim()
             prefs[Keys.DEVICE_LABEL] = settings.deviceLabel.trim().ifBlank { "جهاز الورشة" }
             prefs[Keys.CURRENCY_LABEL] = settings.currencyLabel.trim().ifBlank { "ر.س" }
             prefs[Keys.THEME_MODE] = settings.themeMode.name

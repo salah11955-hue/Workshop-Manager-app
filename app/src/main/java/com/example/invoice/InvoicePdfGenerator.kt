@@ -40,7 +40,8 @@ object InvoicePdfGenerator {
         order: RepairOrderEntity,
         workshopName: String,
         currency: String,
-        distanceUnit: DistanceUnit = DistanceUnit.KM
+        distanceUnit: DistanceUnit = DistanceUnit.KM,
+        settings: com.example.model.WorkshopSettings = com.example.model.WorkshopSettings()
     ): Result<Uri> = runCatching {
         val cairoTypeface = runCatching {
             ResourcesCompat.getFont(context, R.font.cairo)
@@ -129,11 +130,10 @@ object InvoicePdfGenerator {
                 typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
                 textAlign = Paint.Align.LEFT
             }
-            val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#64748B")
-                textSize = 10f
-                typeface = cairoTypeface
-                textAlign = Paint.Align.RIGHT
+            val invoiceFooterCaption = if (order.orderType == com.example.model.OrderType.ESTIMATE) {
+                "عرض سعر وتقدير تكلفة أولي من $workshopName — يسعدنا خدمتكم دائماً."
+            } else {
+                "شكراً لتعاملكم مع $workshopName — يرجى الاحتفاظ بهذه الفاتورة للمتابعة والضمان."
             }
 
             // 1. Subtle centered workshop logo watermark behind all content
@@ -265,6 +265,15 @@ object InvoicePdfGenerator {
             var pageNumber = 1
 
             fun openNextPage(): Float {
+                drawWorkshopBrandedFooter(
+                    canvas = activeCanvas,
+                    logoBitmap = rawLogoBitmap,
+                    workshopName = workshopName,
+                    settings = settings,
+                    cairoTypeface = cairoTypeface,
+                    pageNumber = pageNumber,
+                    captionText = invoiceFooterCaption
+                )
                 document.finishPage(currentPage)
                 pageNumber++
                 val nextInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
@@ -405,7 +414,7 @@ object InvoicePdfGenerator {
 
             // 6b. Itemized Payment Installments (when multiple payments are recorded)
             if (payments.isNotEmpty()) {
-                if (y > PAGE_HEIGHT - 120f) {
+                if (y > PAGE_HEIGHT - 145f) {
                     y = openNextPage()
                 }
                 activeCanvas.drawText(rtl("سجل الدفعات المستلمة (${payments.size})"), rightEdge, y, sectionTitlePaint)
@@ -416,7 +425,7 @@ object InvoicePdfGenerator {
                 y += 24f
 
                 payments.forEachIndexed { idx, payment ->
-                    if (y > PAGE_HEIGHT - 64f) {
+                    if (y > PAGE_HEIGHT - 125f) {
                         y = openNextPage()
                     }
                     if (idx % 2 == 1) {
@@ -445,12 +454,15 @@ object InvoicePdfGenerator {
                 }
             }
 
-            // 7. Right-aligned footer
-            activeCanvas.drawText(
-                rtl("شكراً لتعاملكم مع $workshopName — يرجى الاحتفاظ بهذه الفاتورة للمتابعة والضمان."),
-                rightEdge,
-                PAGE_HEIGHT - 26f,
-                footerPaint
+            // 7. Branded workshop footer banner
+            drawWorkshopBrandedFooter(
+                canvas = activeCanvas,
+                logoBitmap = rawLogoBitmap,
+                workshopName = workshopName,
+                settings = settings,
+                cairoTypeface = cairoTypeface,
+                pageNumber = pageNumber,
+                captionText = invoiceFooterCaption
             )
 
             document.finishPage(currentPage)
@@ -494,7 +506,8 @@ object InvoicePdfGenerator {
         context: Context,
         order: RepairOrderEntity,
         workshopName: String,
-        distanceUnit: DistanceUnit = DistanceUnit.KM
+        distanceUnit: DistanceUnit = DistanceUnit.KM,
+        settings: com.example.model.WorkshopSettings = com.example.model.WorkshopSettings()
     ): Result<Uri> = runCatching {
         val cairoTypeface = runCatching {
             ResourcesCompat.getFont(context, R.font.cairo)
@@ -596,12 +609,17 @@ object InvoicePdfGenerator {
                 }
             }
 
+            val dviFooterCaption = "$workshopName • تقرير الفحص الشامل (DVI) لأمر رقم ${order.orderCode}"
+
             fun openNextDviPage(): Float {
-                activeCanvas.drawText(
-                    rtl("$workshopName • تقرير الفحص (${order.orderCode}) — صفحة $pageNumber"),
-                    rightEdge,
-                    PAGE_HEIGHT - 22f,
-                    footerPaint
+                drawWorkshopBrandedFooter(
+                    canvas = activeCanvas,
+                    logoBitmap = rawLogoBitmap,
+                    workshopName = workshopName,
+                    settings = settings,
+                    cairoTypeface = cairoTypeface,
+                    pageNumber = pageNumber,
+                    captionText = dviFooterCaption
                 )
                 document.finishPage(currentPage)
                 pageNumber++
@@ -735,7 +753,7 @@ object InvoicePdfGenerator {
 
             if (damageMarkers.size > 4) {
                 damageMarkers.drop(4).forEach { marker ->
-                    if (y > PAGE_HEIGHT - 70f) y = openNextDviPage()
+                    if (y > PAGE_HEIGHT - 125f) y = openNextDviPage()
                     val line = "• ${marker.zoneLabel}: ${marker.severity.arabicLabel}" +
                         if (marker.note.isNotBlank()) " — ${marker.note}" else ""
                     y = drawWrappedRightText(activeCanvas, rtl(line), rightEdge - 8f, y, fullWidth - 16f, bodyRightPaint)
@@ -744,7 +762,7 @@ object InvoicePdfGenerator {
             }
 
             // 2. OBD / DTC Fault Codes Table
-            if (y > PAGE_HEIGHT - 110f) y = openNextDviPage()
+            if (y > PAGE_HEIGHT - 155f) y = openNextDviPage()
             activeCanvas.drawText(rtl("أكواد الأعطال الإلكترونية (OBD / DTC)"), rightEdge, y, sectionTitlePaint)
             y += 10f
             if (dtcCodes.isEmpty()) {
@@ -756,7 +774,7 @@ object InvoicePdfGenerator {
                 activeCanvas.drawText(rtl("الكود"), leftEdge + 10f, y + 15f, statusLeftPaint.apply { color = Color.parseColor("#11273C") })
                 y += 24f
                 dtcCodes.forEachIndexed { idx, dtc ->
-                    if (y > PAGE_HEIGHT - 65f) y = openNextDviPage()
+                    if (y > PAGE_HEIGHT - 125f) y = openNextDviPage()
                     if (idx % 2 == 1) {
                         activeCanvas.drawRect(leftEdge, y, rightEdge, y + 20f, altRowPaint)
                     }
@@ -774,7 +792,7 @@ object InvoicePdfGenerator {
             }
 
             // 3. Dedicated Inspection & Body Notes Box
-            if (y > PAGE_HEIGHT - 120f) y = openNextDviPage()
+            if (y > PAGE_HEIGHT - 165f) y = openNextDviPage()
             activeCanvas.drawText(rtl("ملاحظات الفحص والهيكل"), rightEdge, y, sectionTitlePaint)
             y += 8f
             val combinedNotes = buildString {
@@ -804,7 +822,7 @@ object InvoicePdfGenerator {
             y = boxBottom + 16f
 
             // 4. Multi-Point DVI Checklist
-            if (y > PAGE_HEIGHT - 95f) y = openNextDviPage()
+            if (y > PAGE_HEIGHT - 140f) y = openNextDviPage()
             activeCanvas.drawText(rtl("نتائج فحص النقاط الأساسية (DVI)"), rightEdge, y, sectionTitlePaint)
             y += 12f
 
@@ -812,7 +830,7 @@ object InvoicePdfGenerator {
                 activeCanvas.drawText(rtl("• لم تُسجَّل نقاط فحص DVI بعد."), rightEdge - 8f, y + 12f, bodyRightPaint)
             } else {
                 dviItems.forEachIndexed { idx, item ->
-                    if (y > PAGE_HEIGHT - 56f) {
+                    if (y > PAGE_HEIGHT - 125f) {
                         y = openNextDviPage()
                     }
                     if (idx % 2 == 1) {
@@ -837,11 +855,14 @@ object InvoicePdfGenerator {
                 }
             }
 
-            activeCanvas.drawText(
-                rtl("$workshopName • تقرير الفحص (${order.orderCode}) — صفحة $pageNumber"),
-                rightEdge,
-                PAGE_HEIGHT - 22f,
-                footerPaint
+            drawWorkshopBrandedFooter(
+                canvas = activeCanvas,
+                logoBitmap = rawLogoBitmap,
+                workshopName = workshopName,
+                settings = settings,
+                cairoTypeface = cairoTypeface,
+                pageNumber = pageNumber,
+                captionText = dviFooterCaption
             )
 
             document.finishPage(currentPage)
@@ -1022,8 +1043,298 @@ object InvoicePdfGenerator {
     }
 
     internal fun shouldStartContinuationPage(currentY: Float, reserveSummaryBox: Boolean): Boolean {
-        val threshold = if (reserveSummaryBox) PAGE_HEIGHT - 220f else PAGE_HEIGHT - 80f
+        val threshold = if (reserveSummaryBox) PAGE_HEIGHT - 285f else PAGE_HEIGHT - 125f
         return currentY > threshold
+    }
+
+    internal fun drawWorkshopBrandedFooter(
+        canvas: Canvas,
+        logoBitmap: Bitmap?,
+        workshopName: String,
+        settings: com.example.model.WorkshopSettings,
+        cairoTypeface: Typeface,
+        pageNumber: Int,
+        captionText: String
+    ) {
+        val boxLeft = MARGIN
+        val boxRight = PAGE_WIDTH - MARGIN
+        val boxTop = PAGE_HEIGHT - 88f
+        val boxBottom = PAGE_HEIGHT - 14f
+        val dividerX = boxLeft + 240f
+
+        // Micro caption & page indicator safely above the footer card
+        val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 8.4f
+            typeface = cairoTypeface
+            textAlign = Paint.Align.RIGHT
+        }
+        val pagePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 8.4f
+            typeface = cairoTypeface
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText(rtl(captionText), boxRight, boxTop - 6f, captionPaint)
+        canvas.drawText(rtl("صفحة $pageNumber"), boxLeft, boxTop - 6f, pagePaint)
+
+        // Dark navy footer card matching workshop identity banner
+        val cardRect = RectF(boxLeft, boxTop, boxRight, boxBottom)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0A1D33")
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#22D3EE")
+            alpha = 190
+            strokeWidth = 1.1f
+        }
+        canvas.drawRoundRect(cardRect, 9f, 9f, bgPaint)
+        canvas.drawRoundRect(cardRect, 9f, 9f, borderPaint)
+
+        // Left half: clear workshop logo + Arabic/English title + tagline
+        val logoSize = 56f
+        val logoLeft = boxLeft + 10f
+        val logoTop = boxTop + 9f
+        var brandLeft = boxLeft + 12f
+        if (logoBitmap != null) {
+            val logoRect = RectF(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
+            canvas.save()
+            val clipPath = Path().apply {
+                addRoundRect(logoRect, 8f, 8f, Path.Direction.CW)
+            }
+            canvas.clipPath(clipPath)
+            canvas.drawBitmap(
+                logoBitmap,
+                null,
+                logoRect,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+            canvas.restore()
+            val logoStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = Color.parseColor("#38BDF8")
+                alpha = 150
+                strokeWidth = 1f
+            }
+            canvas.drawRoundRect(logoRect, 8f, 8f, logoStroke)
+            brandLeft = logoLeft + logoSize + 8f
+        }
+
+        val brandRight = dividerX - 6f
+        val brandWidth = (brandRight - brandLeft).coerceAtLeast(80f)
+        val brandCenterX = (brandLeft + brandRight) / 2f
+
+        val arTitle = if (workshopName.contains("خبراء هونداي")) {
+            "خبراء هونداي وفورد"
+        } else {
+            workshopName.ifBlank { "خبراء هونداي وفورد" }
+        }
+        val arTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 10.4f
+            typeface = Typeface.create(cairoTypeface, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val enTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E2E8F0")
+            textSize = 7.0f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val taglinePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 6.7f
+            typeface = cairoTypeface
+            textAlign = Paint.Align.CENTER
+        }
+
+        val arEllipsized = TextUtils.ellipsize(
+            rtl(arTitle),
+            arTitlePaint,
+            brandWidth,
+            TextUtils.TruncateAt.END
+        ).toString()
+        canvas.drawText(arEllipsized, brandCenterX, boxTop + 25f, arTitlePaint)
+        canvas.drawText("HYUNDAI & FORD EXPERTS", brandCenterX, boxTop + 37f, enTitlePaint)
+
+        val tagline = settings.workshopTagline.ifBlank {
+            "لصيانة وفحص السيارات بأحدث الأجهزة الإلكترونية"
+        }
+        drawCenteredWrappedText(
+            canvas = canvas,
+            text = tagline,
+            centerX = brandCenterX,
+            startY = boxTop + 49f,
+            maxWidth = brandWidth,
+            paint = taglinePaint,
+            maxLines = 2
+        )
+
+        // Vertical divider
+        val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            alpha = 115
+            strokeWidth = 0.9f
+        }
+        canvas.drawLine(dividerX, boxTop + 10f, dividerX, boxBottom - 10f, divPaint)
+
+        // Right half: location pin, phones, and email with crisp vector badges
+        val iconCx = dividerX + 18f
+        val textLeft = iconCx + 12f
+        val textMaxWidth = (boxRight - 10f - textLeft).coerceAtLeast(100f)
+
+        val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+        }
+        val iconGlyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0A1D33")
+            style = Paint.Style.FILL
+        }
+        val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0A1D33")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        // Row 1: Address
+        val row1Cy = boxTop + 18f
+        canvas.drawCircle(iconCx, row1Cy, 6.2f, badgeBgPaint)
+        val pinPath = Path().apply {
+            moveTo(iconCx, row1Cy + 3.6f)
+            lineTo(iconCx - 2.3f, row1Cy - 0.2f)
+            quadTo(iconCx - 2.8f, row1Cy - 3.3f, iconCx, row1Cy - 3.3f)
+            quadTo(iconCx + 2.8f, row1Cy - 3.3f, iconCx + 2.3f, row1Cy - 0.2f)
+            close()
+        }
+        canvas.drawPath(pinPath, iconGlyphPaint)
+        canvas.drawCircle(iconCx, row1Cy - 1.1f, 0.9f, badgeBgPaint)
+
+        val addressPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F1F5F9")
+            textSize = 8.1f
+            typeface = cairoTypeface
+            textAlign = Paint.Align.LEFT
+        }
+        val addressValue = settings.workshopAddress.ifBlank {
+            "صنعاء - بيت معياد - شارع 45 - قبل مطعم الخطيب"
+        }
+        val addrEllipsized = TextUtils.ellipsize(
+            rtl(addressValue),
+            addressPaint,
+            textMaxWidth,
+            TextUtils.TruncateAt.END
+        ).toString()
+        canvas.drawText(addrEllipsized, textLeft, row1Cy + 2.8f, addressPaint)
+
+        // Row 2: Phones
+        val row2Cy = boxTop + 39f
+        canvas.drawCircle(iconCx, row2Cy, 6.2f, badgeBgPaint)
+        val phonePath = Path().apply {
+            moveTo(iconCx - 2.5f, row2Cy - 2.6f)
+            lineTo(iconCx - 1.1f, row2Cy - 2.6f)
+            lineTo(iconCx - 0.8f, row2Cy - 0.9f)
+            lineTo(iconCx - 1.5f, row2Cy - 0.2f)
+            quadTo(iconCx - 0.3f, row2Cy + 1.2f, iconCx + 0.9f, row2Cy + 1.6f)
+            lineTo(iconCx + 1.6f, row2Cy + 0.9f)
+            lineTo(iconCx + 2.8f, row2Cy + 1.5f)
+            lineTo(iconCx + 2.5f, row2Cy + 2.9f)
+            quadTo(iconCx - 2.3f, row2Cy + 2.5f, iconCx - 2.5f, row2Cy - 2.6f)
+            close()
+        }
+        canvas.drawPath(phonePath, iconGlyphPaint)
+
+        val primaryPhonePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 12.2f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.LEFT
+        }
+        val secondaryPhonesPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 8.2f
+            typeface = Typeface.SANS_SERIF
+            textAlign = Paint.Align.LEFT
+        }
+        val primaryPhone = settings.workshopPrimaryPhone.ifBlank { "775008077" }
+        val secondaryPhones = settings.workshopSecondaryPhones.ifBlank { "775254589 - 775001082" }
+        canvas.drawText(
+            TextUtils.ellipsize(primaryPhone, primaryPhonePaint, textMaxWidth, TextUtils.TruncateAt.END).toString(),
+            textLeft,
+            row2Cy + 1f,
+            primaryPhonePaint
+        )
+        canvas.drawText(
+            TextUtils.ellipsize(secondaryPhones, secondaryPhonesPaint, textMaxWidth, TextUtils.TruncateAt.END).toString(),
+            textLeft,
+            row2Cy + 11.2f,
+            secondaryPhonesPaint
+        )
+
+        // Row 3: Email
+        val row3Cy = boxTop + 62f
+        canvas.drawCircle(iconCx, row3Cy, 6.2f, badgeBgPaint)
+        val envRect = RectF(iconCx - 3.3f, row3Cy - 2.3f, iconCx + 3.3f, row3Cy + 2.3f)
+        canvas.drawRect(envRect, iconStrokePaint)
+        canvas.drawLine(envRect.left, envRect.top, iconCx, row3Cy + 0.4f, iconStrokePaint)
+        canvas.drawLine(envRect.right, envRect.top, iconCx, row3Cy + 0.4f, iconStrokePaint)
+
+        val emailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E2E8F0")
+            textSize = 8.3f
+            typeface = Typeface.SANS_SERIF
+            textAlign = Paint.Align.LEFT
+        }
+        val emailValue = settings.workshopEmail.ifBlank { "khobara.hy@gmail.com" }
+        canvas.drawText(
+            TextUtils.ellipsize(emailValue, emailPaint, textMaxWidth, TextUtils.TruncateAt.END).toString(),
+            textLeft,
+            row3Cy + 2.8f,
+            emailPaint
+        )
+    }
+
+    private fun drawCenteredWrappedText(
+        canvas: Canvas,
+        text: String,
+        centerX: Float,
+        startY: Float,
+        maxWidth: Float,
+        paint: TextPaint,
+        maxLines: Int = 2
+    ) {
+        var remaining = text.trim()
+        var y = startY
+        var lineIndex = 0
+        val lineHeight = paint.fontSpacing.coerceAtLeast(8.8f)
+        while (remaining.isNotEmpty() && lineIndex < maxLines) {
+            val isLastLine = lineIndex == maxLines - 1
+            if (isLastLine) {
+                val ellipsized = TextUtils.ellipsize(
+                    rtl(remaining),
+                    paint,
+                    maxWidth,
+                    TextUtils.TruncateAt.END
+                ).toString()
+                canvas.drawText(ellipsized, centerX, y, paint)
+                break
+            }
+            val count = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+            var splitAt = count
+            if (count < remaining.length) {
+                val lastSpace = remaining.lastIndexOf(' ', count - 1)
+                if (lastSpace > count / 3) {
+                    splitAt = lastSpace
+                }
+            }
+            val line = remaining.substring(0, splitAt).trim()
+            canvas.drawText(rtl(line), centerX, y, paint)
+            y += lineHeight
+            remaining = remaining.substring(splitAt).trim()
+            lineIndex++
+        }
     }
 
     private fun drawWrappedRightText(

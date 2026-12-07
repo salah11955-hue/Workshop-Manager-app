@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -139,11 +141,23 @@ fun AiDiagnosticLabScreen(
         }
     }
 
-    val pickDiagramPdfLauncher = rememberLauncherForActivityResult(
+    val fallbackOpenDocPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             aiViewModel.attachPdfWiringUri(uri, pageIndex = 0)
+        }
+    }
+
+    val pickDiagramPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val pickedUri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            if (pickedUri != null) {
+                aiViewModel.attachPdfWiringUri(pickedUri, pageIndex = 0)
+            }
         }
     }
 
@@ -336,7 +350,20 @@ fun AiDiagnosticLabScreen(
                             )
                         },
                         onPickPdf = {
-                            pickDiagramPdfLauncher.launch(arrayOf("application/pdf"))
+                            val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                type = "application/pdf"
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf"))
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(getContentIntent, "اختر ملف المخطط PDF")
+                            runCatching {
+                                pickDiagramPdfLauncher.launch(chooser)
+                            }.onFailure {
+                                runCatching {
+                                    fallbackOpenDocPdfLauncher.launch(arrayOf("application/pdf"))
+                                }
+                            }
                         },
                         onPrevPdfPage = { aiViewModel.switchPdfPage(-1) },
                         onNextPdfPage = { aiViewModel.switchPdfPage(+1) },
