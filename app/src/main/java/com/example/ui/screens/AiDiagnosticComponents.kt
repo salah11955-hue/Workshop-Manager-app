@@ -191,7 +191,12 @@ fun AiRequestStatusBanner(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (onOpenApiKeySetup != null) {
+                        val needsKeyAction = onOpenApiKeySetup != null && (
+                            requestState.message.contains("مفتاح", ignoreCase = true) ||
+                                requestState.message.contains("App Check", ignoreCase = true) ||
+                                requestState.message.contains("403")
+                            ) && !requestState.message.contains("لا يزال سليماً")
+                        if (needsKeyAction && onOpenApiKeySetup != null) {
                             FilledTonalButton(
                                 onClick = onOpenApiKeySetup,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),

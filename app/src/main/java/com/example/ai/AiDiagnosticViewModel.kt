@@ -860,7 +860,7 @@ class AiDiagnosticViewModel(application: Application) : AndroidViewModel(applica
                 e.httpCode == 403 || "permission_denied" in lower ->
                     "تم رفض المفتاح أو أنه مقيد. تأكد من تفعيل Gemini API للمفتاح في Google AI Studio."
                 e.httpCode == 429 || "quota" in lower ->
-                    "تم تجاوز حد الطلبات المجاني المؤقت على هذا المفتاح. انتظر دقيقة وحاول مجدداً."
+                    "تم بلوغ حد الطلبات المؤقت (المجاني) لهذا المفتاح — مفتاحك لا يزال سليماً؛ انتظر 30-60 ثانية ثم أعد المحاولة دون الحاجة لمفتاح جديد."
                 else -> "خطأ من Gemini API (${e.httpCode}): ${e.message.orEmpty().take(160)}"
             }
         }

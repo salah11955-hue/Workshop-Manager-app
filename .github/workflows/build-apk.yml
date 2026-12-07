@@ -78,7 +78,7 @@ jobs:
           echo "=== Release Signing Certificate Fingerprints (Public) ==="
           keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" | grep -E "Alias name:|SHA1:|SHA-1:|SHA256:|SHA-256:" || true
           echo "========================================================="
-          ./gradlew assembleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          ./gradlew assembleRelease bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Upload Signed Release APK Artifact
         if: env.KEYSTORE_BASE64 != ''
@@ -86,4 +86,12 @@ jobs:
         with:
           name: workshop-manager-release-signed-apk
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload Google Play Bundle (AAB) Artifact
+        if: env.KEYSTORE_BASE64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: workshop-manager-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
